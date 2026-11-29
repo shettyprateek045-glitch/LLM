@@ -6,6 +6,8 @@ interface HeaderProps {
   selectedModel: string;
   setSelectedModel: (m: string) => void;
   modelsCatalog: Record<string, any>;
+  selectedPersona?: string;
+  setSelectedPersona?: (p: string) => void;
   isTemporary: boolean;
   setIsTemporary: (b: boolean) => void;
 }
@@ -15,11 +17,22 @@ export const Header: React.FC<HeaderProps> = ({
   selectedModel,
   setSelectedModel,
   modelsCatalog,
+  selectedPersona = "default",
+  setSelectedPersona,
   isTemporary,
   setIsTemporary,
 }) => {
   const modelInfo = modelsCatalog[selectedModel] || {};
   const caps = modelInfo.capabilities || [];
+
+  const personas = [
+    { id: "default", label: "🤖 Balanced AI", desc: "Helpful & accurate" },
+    { id: "socratic", label: "🎓 Socratic Tutor", desc: "Guides with questions" },
+    { id: "executive", label: "👔 Executive Brief", desc: "High-level bullet points" },
+    { id: "devil_advocate", label: "🔬 Devil's Advocate", desc: "Challenges assumptions" },
+    { id: "principal_engineer", label: "💻 Principal Engineer", desc: "Edge cases & architecture" },
+    { id: "creative", label: "🎭 Creative Muse", desc: "Vivid metaphors & stories" },
+  ];
 
   return (
     <header className="h-16 bg-navy-900 border-b border-slate-800 px-6 flex items-center justify-between z-20">
@@ -33,6 +46,24 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       <div className="flex items-center gap-3">
+        {/* Persona Selector Dropdown */}
+        {setSelectedPersona && (
+          <div className="flex items-center gap-1.5 bg-navy-800/80 border border-slate-700/60 rounded-lg px-2.5 py-1.5 shadow-sm">
+            <span className="text-xs text-slate-400 font-medium">Persona:</span>
+            <select
+              value={selectedPersona}
+              onChange={(e) => setSelectedPersona(e.target.value)}
+              className="bg-transparent text-xs text-brand-cyan font-semibold focus:outline-none cursor-pointer pr-1"
+            >
+              {personas.map((p) => (
+                <option key={p.id} value={p.id} className="bg-navy-900 text-white font-normal">
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         {/* Model Selector Dropdown with Badges */}
         <div className="flex items-center gap-2 bg-navy-800 border border-slate-700/60 rounded-lg px-3 py-1.5 shadow-sm">
           <Sparkles size={14} className="text-brand-cyan shrink-0" />

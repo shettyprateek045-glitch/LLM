@@ -52,6 +52,7 @@ class ChatMessageRequest(BaseModel):
     parent_id: Optional[int] = None
     model: Optional[str] = None
     provider: Optional[str] = None
+    persona: Optional[str] = "default"
     temperature: Optional[float] = 0.5
     enable_tools: bool = True
     enable_web: bool = True

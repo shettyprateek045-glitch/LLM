@@ -89,6 +89,26 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ user, onUpdateUser }
 
           <div className="p-3.5 bg-navy-950 rounded-xl border border-slate-800">
             <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-white">Mistral AI</span>
+              <span className="text-[10px] text-brand-cyan bg-brand-cyan/10 px-2 py-0.5 rounded-full font-medium">
+                READY
+              </span>
+            </div>
+            <p className="text-[10px] text-slate-400 mt-1">Mistral Small / Large (LangChain Choice)</p>
+          </div>
+
+          <div className="p-3.5 bg-navy-950 rounded-xl border border-slate-800">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-white">Hugging Face</span>
+              <span className="text-[10px] text-purple-400 bg-purple-500/10 px-2 py-0.5 rounded-full font-medium">
+                SERVERLESS
+              </span>
+            </div>
+            <p className="text-[10px] text-slate-400 mt-1">Inference API / Open Models</p>
+          </div>
+
+          <div className="p-3.5 bg-navy-950 rounded-xl border border-slate-800">
+            <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-white">Groq</span>
               <span className="text-[10px] text-slate-400 bg-slate-800 px-2 py-0.5 rounded-full font-medium">
                 {health?.groq_configured ? "ACTIVE" : "STANDBY"}

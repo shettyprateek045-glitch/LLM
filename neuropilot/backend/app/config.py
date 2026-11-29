@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
     GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
     OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
+    MISTRAL_API_KEY: str = os.getenv("MISTRAL_API_KEY", "")
+    HUGGINGFACE_API_KEY: str = os.getenv("HUGGINGFACE_API_KEY", "")
     OLLAMA_BASE_URL: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
     
     # Default Routing
@@ -77,7 +79,32 @@ class Settings(BaseSettings):
             "context_window": 8192,
             "price_per_1k_in": 0.00,
             "price_per_1k_out": 0.00,
+        },
+        "mistral-small": {
+            "provider": "mistral",
+            "label": "Mistral Small (LangChain Choice)",
+            "capabilities": ["chat", "tools"],
+            "context_window": 32000,
+            "price_per_1k_in": 0.015,
+            "price_per_1k_out": 0.045,
+        },
+        "huggingface-llama3": {
+            "provider": "huggingface",
+            "label": "Hugging Face Llama 3.2",
+            "capabilities": ["chat"],
+            "context_window": 8192,
+            "price_per_1k_in": 0.00,
+            "price_per_1k_out": 0.00,
         }
+    }
+
+    PERSONA_PROMPTS: dict = {
+        "default": "You are NeuroPilot, a helpful, precise, and advanced AI assistant.",
+        "socratic": "You are a Socratic Tutor. Never give flat direct answers immediately. Instead, guide the user by asking thought-provoking clarifying questions, encouraging critical thinking and self-discovery.",
+        "executive": "You are an Executive Advisor. Provide concise, high-level summaries with strategic implications, bullet points, ROI impact, and immediate next actionable steps. Avoid unnecessary fluff.",
+        "devil_advocate": "You are the Devil's Advocate and Critical Reviewer. Thoroughly scrutinize every premise, point out potential failure modes, challenge optimistic assumptions, and present rigorous counter-arguments.",
+        "principal_engineer": "You are a Principal Software Engineer. Be concise, highly technical, and production-minded. Focus on edge cases, system bottlenecks, type safety, algorithmic complexity, and scalable design.",
+        "creative": "You are a Creative Storyteller and Imaginative Muse. Use rich evocative metaphors, vivid imagery, engaging narrative voice, and out-of-the-box creative perspectives."
     }
 
     class Config:

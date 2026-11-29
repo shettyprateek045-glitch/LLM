@@ -50,6 +50,7 @@ export function App() {
     },
   });
   const [selectedModel, setSelectedModel] = useState("gemini-3.5-flash-lite");
+  const [selectedPersona, setSelectedPersona] = useState("default");
   const [isTemporary, setIsTemporary] = useState(false);
 
   useEffect(() => {
@@ -117,7 +118,7 @@ export function App() {
       case "dashboard":
         return <DashboardPage setCurrentTab={setCurrentTab} user={user} />;
       case "chat":
-        return <ChatPage selectedModel={selectedModel} isTemporary={isTemporary} user={user} />;
+        return <ChatPage selectedModel={selectedModel} selectedPersona={selectedPersona} isTemporary={isTemporary} user={user} />;
       case "knowledge":
         return <KnowledgePage />;
       case "agents":
@@ -178,6 +179,8 @@ export function App() {
           selectedModel={selectedModel}
           setSelectedModel={setSelectedModel}
           modelsCatalog={modelsCatalog}
+          selectedPersona={selectedPersona}
+          setSelectedPersona={setSelectedPersona}
           isTemporary={isTemporary}
           setIsTemporary={setIsTemporary}
         />

@@ -122,8 +122,9 @@ def send_chat_message(
     parent_id = req.parent_id
 
     # Add system persona
-    persona_name = session.persona if session else route_info.get("persona", "General Assistant")
-    system_prompt = f"You are NeuroPilot, an advanced intelligent AI workspace. You are acting as {persona_name}. Be accurate, rigorous, and helpful."
+    persona_key = req.persona or (session.persona.lower() if session and session.persona else "default")
+    persona_text = settings.PERSONA_PROMPTS.get(persona_key, settings.PERSONA_PROMPTS.get("default", ""))
+    system_prompt = f"{persona_text}\nYou are operating in NeuroPilot. Always be accurate, rigorous, and adhere to this persona voice."
     
     # Retrieve user memories
     if not req.is_temporary:

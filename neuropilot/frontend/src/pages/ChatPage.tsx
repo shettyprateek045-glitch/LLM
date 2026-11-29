@@ -21,11 +21,12 @@ import { apiFetch, streamChat } from "../lib/api";
 
 interface ChatPageProps {
   selectedModel: string;
+  selectedPersona?: string;
   isTemporary: boolean;
   user: any;
 }
 
-export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, isTemporary, user }) => {
+export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPersona = "default", isTemporary, user }) => {
   const [messages, setMessages] = useState<any[]>([]);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
@@ -118,6 +119,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, isTemporary, 
           session_id: sessionId,
           message: text,
           model: selectedModel,
+          persona: selectedPersona,
           enable_tools: true,
           enable_web: true,
           enable_rag: true,
