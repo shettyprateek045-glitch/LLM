@@ -141,3 +141,67 @@ def delete_document(doc_id: str, current_user: User = Depends(get_current_user),
     db.delete(doc)
     db.commit()
     return {"message": "Document and all vector embeddings deleted successfully"}
+
+
+from pydantic import BaseModel
+from ..ai.llm import LLMClient
+
+
+class DocCompareRequest(BaseModel):
+    doc_id_1: str
+    doc_id_2: str
+    focus_topic: Optional[str] = None
+
+
+@router.post("/compare")
+def compare_documents(
+    req: DocCompareRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Side-by-side comparative synthesis of two knowledge base documents."""
+    doc1 = db.query(Document).filter(Document.id == req.doc_id_1, Document.user_id == current_user.id).first()
+    doc2 = db.query(Document).filter(Document.id == req.doc_id_2, Document.user_id == current_user.id).first()
+    if not doc1 or not doc2:
+        raise HTTPException(status_code=404, detail="One or both documents not found")
+
+    chunks1 = db.query(DocumentChunk).filter(DocumentChunk.document_id == doc1.id).limit(8).all()
+    chunks2 = db.query(DocumentChunk).filter(DocumentChunk.document_id == doc2.id).limit(8).all()
+
+    text1 = "\n\n".join(c.content for c in chunks1)[:3500]
+    text2 = "\n\n".join(c.content for c in chunks2)[:3500]
+
+    prompt = [
+        {
+            "role": "system",
+            "content": f"""You are a Principal Document Analyst. Perform an exhaustive side-by-side comparative analysis of Document A and Document B.
+Structure your report with:
+# 📑 Document Comparison: {doc1.filename} vs {doc2.filename}
+## 1. Executive Summary & Core Objectives
+## 2. Key Points of Agreement & Common Ground
+## 3. Critical Divergences & Conflicting Logic
+## 4. Side-by-Side Comparative Matrix (Markdown Table)
+## 5. Strategic Tradeoffs & Actionable Recommendations
+Focus on precision, contractual/technical differences, and tradeoffs."""
+        },
+        {
+            "role": "user",
+            "content": f"""Document A ({doc1.filename}):
+{text1}
+
+---
+Document B ({doc2.filename}):
+{text2}
+
+Focus Area: {req.focus_topic or 'Comprehensive comparison'}"""
+        }
+    ]
+
+    client = LLMClient(model="gemini-3.5-flash", provider="gemini")
+    report = client.complete(prompt, temperature=0.2, max_tokens=1500)
+
+    return {
+        "doc1_name": doc1.filename,
+        "doc2_name": doc2.filename,
+        "report_markdown": report,
+    }

@@ -127,6 +127,34 @@ def send_chat_message(
         session.persona = req.persona
     persona_text = settings.PERSONA_PROMPTS.get(persona_key, settings.PERSONA_PROMPTS.get("default", ""))
     system_prompt = f"CRITICAL PERSONA DIRECTIVE:\n{persona_text}\nYou are operating in NeuroPilot. You MUST strictly adopt and maintain this persona voice throughout your entire response."
+
+    # Language Directive
+    lang_map = {
+        "hi-IN": ("Hindi", "हिन्दी"),
+        "hi": ("Hindi", "हिन्दी"),
+        "kn-IN": ("Kannada", "ಕನ್ನಡ"),
+        "kn": ("Kannada", "ಕನ್ನಡ"),
+        "es-ES": ("Spanish", "Español"),
+        "es": ("Spanish", "Español"),
+        "fr-FR": ("French", "Français"),
+        "fr": ("French", "Français"),
+        "de-DE": ("German", "Deutsch"),
+        "de": ("German", "Deutsch"),
+        "ja-JP": ("Japanese", "日本語"),
+        "ja": ("Japanese", "日本語"),
+        "zh-CN": ("Chinese (Mandarin)", "中文"),
+        "zh": ("Chinese (Mandarin)", "中文"),
+        "ar-SA": ("Arabic", "العربية"),
+        "ar": ("Arabic", "العربية"),
+    }
+    lang_code = req.language or "en-US"
+    target_lang = lang_map.get(lang_code)
+    if target_lang:
+        lang_name, native_name = target_lang
+        system_prompt += f"\n\nCRITICAL LANGUAGE MANDATE: You MUST answer the user strictly and entirely in {lang_name} ({native_name}). Do not revert to English. Ensure all explanations and vocabulary are fluent, authentic {native_name}."
+
+    # Chart & Diagram Directive (for rich interactive charts)
+    system_prompt += "\n\nVISUALIZATION CAPABILITY: Whenever the user asks for data comparisons, distributions, roadmaps, or architectures, you may include a Mermaid diagram block (```mermaid ... ```) or Chart JSON block (```json:chart {\"type\": \"bar|line|pie\", \"title\": \"...\", \"labels\": [...], \"values\": [...]} ```)."
     
     # Retrieve user memories
     if not req.is_temporary:
@@ -225,22 +253,25 @@ def send_chat_message(
             latency_seconds=t_elapsed,
         )
 
-        # Follow-up questions generator
+        # Fast instant follow-up generator (zero additional LLM latency)
         followups = []
         try:
-            fup_prompt = [
-                {"role": "system", "content": "Suggest exactly 3 brief follow-up questions under 7 words each. One per line."},
-                {"role": "user", "content": f"Answer:\n{full_answer[:800]}"}
-            ]
-            fup_res = client.complete(fup_prompt, temperature=0.6, max_tokens=80)
-            lines = [l.strip().lstrip("0123456789.-•*#) ") for l in fup_res.split("\n") if l.strip()]
-            followups = [l for l in lines if 3 < len(l) < 65][:3]
+            import re
+            extracted_qs = re.findall(r'([^.!?\n]+\?)', full_answer)
+            followups = [q.strip() for q in extracted_qs if 8 < len(q.strip()) < 70][:3]
+            if not followups:
+                topic_snippet = user_text[:30].strip()
+                followups = [
+                    f"Can you elaborate on {topic_snippet}?",
+                    "What are the major advantages and drawbacks?",
+                    "Can you provide a practical implementation example?"
+                ]
         except Exception:
             pass
 
-        # Verification check if enabled
+        # Verification check only when grounded documents exist
         verifier_data = None
-        if req.enable_verifier:
+        if req.enable_verifier and sources:
             try:
                 ver_engine = SelfVerificationEngine(client)
                 verifier_data = ver_engine.verify_answer(

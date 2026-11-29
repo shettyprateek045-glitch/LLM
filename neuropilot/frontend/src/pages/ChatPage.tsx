@@ -21,8 +21,12 @@ import {
   HelpCircle,
   ArrowRight,
   StopCircle,
+  Download,
+  Share2,
+  ExternalLink,
 } from "lucide-react";
 import { apiFetch, streamChat } from "../lib/api";
+import { InteractiveChart } from "../components/InteractiveChart";
 
 const VOICE_LANGUAGES = [
   { code: "en-US", label: "English (US)", flag: "🇺🇸", tts: "en" },
@@ -64,6 +68,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
   const abortControllerRef = useRef<AbortController | null>(null);
   const recognitionRef = useRef<any>(null);
   const currentAudioRef = useRef<HTMLAudioElement | null>(null);
+  const baseTextRef = useRef("");
 
   useEffect(() => {
     loadSessions();
@@ -146,6 +151,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
           message: text,
           model: selectedModel,
           persona: selectedPersona,
+          language: selectedLanguage,
           enable_tools: true,
           enable_web: true,
           enable_rag: true,
@@ -268,35 +274,34 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
       return;
     }
 
+    baseTextRef.current = input;
     const recognition = new SpeechRecognition();
     recognition.lang = selectedLanguage;
-    recognition.continuous = false;
+    recognition.continuous = true;
     recognition.interimResults = true;
 
     recognition.onstart = () => {
       setIsListening(true);
-      setInterimVoiceText("Listening... speak into your microphone");
+      setInterimVoiceText(`Listening in ${VOICE_LANGUAGES.find(l => l.code === selectedLanguage)?.label}...`);
     };
 
     recognition.onresult = (event: any) => {
-      let interim = "";
       let final = "";
+      let interim = "";
 
-      for (let i = event.resultIndex; i < event.results.length; ++i) {
+      for (let i = 0; i < event.results.length; ++i) {
         if (event.results[i].isFinal) {
-          final += event.results[i][0].transcript;
+          final += event.results[i][0].transcript + " ";
         } else {
           interim += event.results[i][0].transcript;
         }
       }
 
-      const spoken = final || interim;
+      const spoken = (final + interim).trim();
       if (spoken) {
         setInterimVoiceText(spoken);
-        setInput((prev) => {
-          const base = prev.trim() ? prev.trim() + " " : "";
-          return base + spoken;
-        });
+        const base = baseTextRef.current.trim();
+        setInput(base ? `${base} ${spoken}` : spoken);
       }
     };
 
@@ -319,6 +324,119 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
     navigator.clipboard.writeText(text);
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  const exportAsMarkdown = () => {
+    if (messages.length === 0) return;
+    const sessionTitle = sessions.find((s) => s.id === sessionId)?.title || "NeuroPilot Conversation";
+    let md = `# ${sessionTitle}\n\n`;
+    md += `*Exported on: ${new Date().toLocaleString()}*\n`;
+    md += `*Model: ${selectedModel} | Persona: ${selectedPersona}*\n\n---\n\n`;
+
+    messages.forEach((m) => {
+      const speaker = m.role === "user" ? "👤 **User**" : "🤖 **NeuroPilot Assistant**";
+      md += `### ${speaker}\n\n${m.content}\n\n`;
+      if (m.meta?.sources && m.meta.sources.length > 0) {
+        md += `**Sources Grounded:**\n`;
+        m.meta.sources.forEach((s: any) => {
+          md += `- [${s.tag}] ${s.filename || "Doc"} (p.${s.page_number || 1}): ${s.content?.slice(0, 100)}...\n`;
+        });
+        md += `\n`;
+      }
+      md += `---\n\n`;
+    });
+
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `neuropilot-${Date.now()}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const exportAsHTML = () => {
+    if (messages.length === 0) return;
+    const sessionTitle = sessions.find((s) => s.id === sessionId)?.title || "NeuroPilot Conversation";
+    let html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>${sessionTitle}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0b0f19; color: #e2e8f0; max-width: 800px; margin: 40px auto; padding: 20px; line-height: 1.6; }
+    h1 { color: #38bdf8; border-bottom: 1px solid #334155; padding-bottom: 12px; }
+    .meta { color: #94a3b8; font-size: 13px; margin-bottom: 30px; }
+    .msg { margin-bottom: 24px; padding: 18px; border-radius: 12px; }
+    .user { background: #1e3a8a; color: white; margin-left: 80px; }
+    .assistant { background: #1e293b; border: 1px solid #334155; margin-right: 80px; }
+    .role { font-weight: bold; font-size: 12px; text-transform: uppercase; margin-bottom: 8px; color: #38bdf8; }
+    pre { background: #0f172a; padding: 12px; border-radius: 8px; overflow-x: auto; font-size: 13px; }
+    code { font-family: monospace; }
+  </style>
+</head>
+<body>
+  <h1>${sessionTitle}</h1>
+  <div class="meta">Exported from NeuroPilot on ${new Date().toLocaleString()} · Model: ${selectedModel}</div>
+`;
+
+    messages.forEach((m) => {
+      const isUser = m.role === "user";
+      html += `  <div class="msg ${isUser ? "user" : "assistant"}">\n`;
+      html += `    <div class="role">${isUser ? "User" : "NeuroPilot AI"}</div>\n`;
+      html += `    <div>${m.content.replace(/\n/g, "<br/>")}</div>\n`;
+      html += `  </div>\n`;
+    });
+
+    html += `</body>\n</html>`;
+
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `neuropilot-${Date.now()}.html`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const renderMessageContent = (text: string) => {
+    if (!text) return null;
+
+    // Detect ```json:chart or ```chart
+    const chartRegex = /```(?:json:chart|chart)\s*([\s\S]*?)```/g;
+    const parts = [];
+    let lastIndex = 0;
+    let match;
+
+    while ((match = chartRegex.exec(text)) !== null) {
+      if (match.index > lastIndex) {
+        parts.push({ type: "text", content: text.substring(lastIndex, match.index) });
+      }
+      parts.push({ type: "chart", content: match[1] });
+      lastIndex = chartRegex.lastIndex;
+    }
+
+    if (lastIndex < text.length) {
+      parts.push({ type: "text", content: text.substring(lastIndex) });
+    }
+
+    if (parts.length === 0) {
+      return <div className="whitespace-pre-wrap">{text}</div>;
+    }
+
+    return (
+      <div className="space-y-2">
+        {parts.map((p, i) =>
+          p.type === "chart" ? (
+            <InteractiveChart key={i} rawJson={p.content.trim()} />
+          ) : (
+            <div key={i} className="whitespace-pre-wrap">
+              {p.content}
+            </div>
+          )
+        )}
+      </div>
+    );
   };
 
   const handleRewind = async (msgId: number) => {
@@ -371,6 +489,40 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
 
       {/* Main Chat Canvas */}
       <div className="flex-1 flex flex-col bg-navy-900 relative">
+        {/* Top Chat Action Bar */}
+        <div className="h-10 px-4 border-b border-slate-800/80 bg-navy-950/40 flex items-center justify-between text-xs text-slate-400 shrink-0">
+          <div className="flex items-center gap-2">
+            <span className="font-medium text-slate-200">
+              {sessions.find((s) => s.id === sessionId)?.title || "Workspace Session"}
+            </span>
+            {isTemporary && (
+              <span className="text-[10px] text-amber-400 bg-amber-400/10 px-2 py-0.5 rounded-full border border-amber-400/30">
+                Incognito Mode
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {messages.length > 0 && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={exportAsMarkdown}
+                  className="px-2 py-1 bg-navy-800 hover:bg-slate-800 text-slate-300 hover:text-white rounded border border-slate-700/60 flex items-center gap-1 text-[11px] transition-all shadow-xs"
+                  title="Export Chat as Markdown (.md)"
+                >
+                  <Download size={11} /> Export .MD
+                </button>
+                <button
+                  onClick={exportAsHTML}
+                  className="px-2 py-1 bg-navy-800 hover:bg-slate-800 text-slate-300 hover:text-white rounded border border-slate-700/60 flex items-center gap-1 text-[11px] transition-all shadow-xs"
+                  title="Export Chat as Standalone HTML (.html)"
+                >
+                  <ExternalLink size={11} /> Export HTML
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
         {/* Messages Stream */}
         <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6 max-w-4xl w-full mx-auto">
           {messages.length === 0 ? (
@@ -436,7 +588,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
                       />
                     )}
 
-                    <div className="whitespace-pre-wrap">{m.content}</div>
+                    {renderMessageContent(m.content)}
 
                     {/* Sources Expander */}
                     {sources.length > 0 && (

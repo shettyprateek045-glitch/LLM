@@ -53,6 +53,7 @@ class ChatMessageRequest(BaseModel):
     model: Optional[str] = None
     provider: Optional[str] = None
     persona: Optional[str] = "default"
+    language: Optional[str] = "en-US"
     temperature: Optional[float] = 0.5
     enable_tools: bool = True
     enable_web: bool = True
