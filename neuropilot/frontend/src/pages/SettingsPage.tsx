@@ -1,0 +1,157 @@
+import React, { useState, useEffect } from "react";
+import { Settings, Shield, Key, CheckCircle, Save } from "lucide-react";
+import { apiFetch } from "../lib/api";
+
+interface SettingsPageProps {
+  user: any;
+  onUpdateUser: (u: any) => void;
+}
+
+export const SettingsPage: React.FC<SettingsPageProps> = ({ user, onUpdateUser }) => {
+  const [health, setHealth] = useState<any | null>(null);
+  const [enablePrivacy, setEnablePrivacy] = useState(true);
+  const [customNames, setCustomNames] = useState("");
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    loadHealth();
+    if (user?.settings) {
+      setEnablePrivacy(user.settings.enable_privacy_shield ?? true);
+      setCustomNames((user.settings.custom_redaction_names || []).join(", "));
+    }
+  }, [user]);
+
+  const loadHealth = async () => {
+    try {
+      const data = await apiFetch("/settings/health");
+      setHealth(data);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const namesList = customNames
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    try {
+      const updatedUser = await apiFetch("/auth/settings", {
+        method: "PUT",
+        body: JSON.stringify({
+          enable_privacy_shield: enablePrivacy,
+          custom_redaction_names: namesList,
+        }),
+      });
+      onUpdateUser(updatedUser);
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2500);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  return (
+    <div className="flex-1 overflow-y-auto p-8 max-w-4xl mx-auto w-full space-y-8">
+      {/* Settings Header */}
+      <div className="bg-navy-900 border border-slate-800 rounded-2xl p-6 shadow-sm">
+        <div className="flex items-center gap-3 mb-2">
+          <div className="w-9 h-9 rounded-xl bg-slate-700/50 text-slate-200 flex items-center justify-center font-bold">
+            <Settings size={20} />
+          </div>
+          <div>
+            <h2 className="text-xl font-bold text-white">System & Workspace Settings</h2>
+            <p className="text-xs text-slate-400">
+              Configure AI providers, privacy shield redaction rules, and tenant preferences.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* AI Provider Health & Keys Status */}
+      <div className="bg-navy-900 border border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
+        <h3 className="text-sm font-bold text-white flex items-center gap-2">
+          <Key size={16} className="text-brand-cyan" /> Configured AI Providers
+        </h3>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="p-3.5 bg-navy-950 rounded-xl border border-slate-800">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-white">Google Gemini</span>
+              <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full font-bold">
+                ACTIVE
+              </span>
+            </div>
+            <p className="text-[10px] text-slate-400 mt-1">Free Tier / AI Studio Key Configured</p>
+          </div>
+
+          <div className="p-3.5 bg-navy-950 rounded-xl border border-slate-800">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-white">Groq</span>
+              <span className="text-[10px] text-slate-400 bg-slate-800 px-2 py-0.5 rounded-full font-medium">
+                {health?.groq_configured ? "ACTIVE" : "STANDBY"}
+              </span>
+            </div>
+            <p className="text-[10px] text-slate-400 mt-1">Llama 3.3 70B Fast Engine</p>
+          </div>
+
+          <div className="p-3.5 bg-navy-950 rounded-xl border border-slate-800">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-white">Ollama Local</span>
+              <span className="text-[10px] text-brand-cyan bg-brand-blue/10 px-2 py-0.5 rounded-full font-medium">
+                OFFLINE
+              </span>
+            </div>
+            <p className="text-[10px] text-slate-400 mt-1">Local Private Engine (localhost:11434)</p>
+          </div>
+        </div>
+      </div>
+
+      {/* Privacy Shield Rules */}
+      <form onSubmit={handleSave} className="bg-navy-900 border border-slate-800 rounded-2xl p-6 shadow-sm space-y-5">
+        <h3 className="text-sm font-bold text-white flex items-center gap-2">
+          <Shield size={16} className="text-brand-violet" /> Privacy Shield & Redaction Rules
+        </h3>
+
+        <div className="space-y-4">
+          <label className="flex items-center gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={enablePrivacy}
+              onChange={(e) => setEnablePrivacy(e.target.checked)}
+              className="w-4 h-4 rounded text-brand-blue bg-navy-950 border-slate-700"
+            />
+            <span className="text-xs text-slate-200 font-medium">
+              Enable Automatic PII Redaction before cloud dispatch (Emails, Phone, Aadhaar, PAN, IPs)
+            </span>
+          </label>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1">
+              Custom Names & Organizations to Mask (Comma-separated)
+            </label>
+            <input
+              type="text"
+              value={customNames}
+              onChange={(e) => setCustomNames(e.target.value)}
+              placeholder="e.g. John Doe, Acme Corp, Project Titan"
+              className="w-full bg-navy-950 border border-slate-800 rounded-xl px-4 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-brand-blue"
+            />
+            <p className="text-[10px] text-slate-500 mt-1">
+              These terms will be replaced with volatile tokens and restored locally in streamed replies.
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          className="px-4 py-2 bg-brand-blue hover:bg-blue-600 text-white rounded-xl text-xs font-semibold shadow-md shadow-brand-blue/30 flex items-center gap-2 transition-all"
+        >
+          <Save size={14} /> {saved ? "Preferences Saved!" : "Save Settings"}
+        </button>
+      </form>
+    </div>
+  );
+};

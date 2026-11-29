@@ -1,0 +1,329 @@
+"""Chat router supporting streaming, branching tree, rewind, router classification, privacy shield, and TTS."""
+
+from __future__ import annotations
+
+import base64
+import json
+import time
+from typing import Optional, List
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
+
+from ..config import settings
+from ..database import get_db
+from ..models.chat import Session as ChatSession, Message
+from ..models.knowledge import DocumentChunk
+from ..models.memory import MemoryCard
+from ..models.user import User
+from ..schemas.chat import (
+    ChatMessageRequest,
+    CouncilRequest,
+    MessageResponse,
+    RewindRequest,
+    SessionCreate,
+    SessionResponse,
+    SessionUpdate,
+)
+from ..security import get_current_user
+from ..ai.llm import LLMClient
+from ..ai.router import classify_query
+from ..ai.privacy import PrivacyShield
+from ..ai.cost_tracker import calculate_metrics
+from ..ai.rag.hybrid import HybridRAG
+from ..ai.verifier import SelfVerificationEngine
+from ..ai.council import ModelCouncil
+
+router = APIRouter(prefix="/chat", tags=["Chat & Conversations"])
+
+
+@router.post("/sessions", response_model=SessionResponse)
+def create_session(data: SessionCreate, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    session = ChatSession(
+        user_id=current_user.id,
+        title=data.title or "New Workspace Chat",
+        persona=data.persona or "General Assistant",
+        custom_prompt=data.custom_prompt,
+    )
+    db.add(session)
+    db.commit()
+    db.refresh(session)
+    return session
+
+
+@router.get("/sessions", response_model=List[SessionResponse])
+def list_sessions(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return (
+        db.query(ChatSession)
+        .filter(ChatSession.user_id == current_user.id)
+        .order_by(ChatSession.updated_at.desc())
+        .all()
+    )
+
+
+@router.get("/sessions/{session_id}", response_model=SessionResponse)
+def get_session(session_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    s = db.query(ChatSession).filter(ChatSession.id == session_id, ChatSession.user_id == current_user.id).first()
+    if not s:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return s
+
+
+@router.delete("/sessions/{session_id}")
+def delete_session(session_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    s = db.query(ChatSession).filter(ChatSession.id == session_id, ChatSession.user_id == current_user.id).first()
+    if not s:
+        raise HTTPException(status_code=404, detail="Session not found")
+    db.delete(s)
+    db.commit()
+    return {"message": "Session deleted successfully"}
+
+
+@router.post("/send")
+def send_chat_message(
+    req: ChatMessageRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Main streaming chat endpoint with router, privacy shield, RAG, and branching."""
+    user_text = req.message.strip()
+    if not user_text and not req.image_base64:
+        raise HTTPException(status_code=400, detail="Message cannot be empty")
+
+    session = None
+    if not req.is_temporary:
+        if req.session_id:
+            session = db.query(ChatSession).filter(
+                ChatSession.id == req.session_id, ChatSession.user_id == current_user.id
+            ).first()
+        if not session:
+            title = user_text[:45] + ("…" if len(user_text) > 45 else "")
+            session = ChatSession(user_id=current_user.id, title=title or "New Chat")
+            db.add(session)
+            db.commit()
+            db.refresh(session)
+
+    # 1. Router Classification
+    route_info = classify_query(user_text)
+
+    # 2. Privacy Shield Redaction
+    privacy_shield = PrivacyShield(custom_names=current_user.settings.get("custom_redaction_names", []))
+    sanitized_text, privacy_map, pii_count = (
+        privacy_shield.redact(user_text) if req.enable_privacy_shield else (user_text, {}, 0)
+    )
+
+    # 3. Model & Client selection
+    active_model = req.model or route_info.get("model") or settings.DEFAULT_MODEL
+    active_provider = req.provider or route_info.get("provider") or settings.DEFAULT_PROVIDER
+    client = LLMClient(model=active_model, provider=active_provider)
+
+    # 4. Context assembly (Branching tree resolution)
+    context_msgs = []
+    parent_id = req.parent_id
+
+    # Add system persona
+    persona_name = session.persona if session else route_info.get("persona", "General Assistant")
+    system_prompt = f"You are NeuroPilot, an advanced intelligent AI workspace. You are acting as {persona_name}. Be accurate, rigorous, and helpful."
+    
+    # Retrieve user memories
+    if not req.is_temporary:
+        memories = db.query(MemoryCard).filter(
+            MemoryCard.user_id == current_user.id,
+            MemoryCard.is_approved == True
+        ).all()
+        if memories:
+            memory_block = "\n".join(f"- {m.fact}" for m in memories[:8])
+            system_prompt += f"\n\n[User Approved Knowledge & Preferences]:\n{memory_block}"
+
+    context_msgs.append({"role": "system", "content": system_prompt})
+
+    # Retrieve RAG passages if enabled
+    sources = []
+    if req.enable_rag and not req.is_temporary:
+        all_chunks = db.query(DocumentChunk).filter(DocumentChunk.user_id == current_user.id).all()
+        chunk_dicts = [
+            {"content": c.content, "document_id": c.document_id, "chunk_index": c.chunk_index, "page_number": c.page_number}
+            for c in all_chunks
+        ]
+        if chunk_dicts:
+            rag = HybridRAG(user_id=current_user.id, all_user_chunks=chunk_dicts)
+            sources = rag.search(sanitized_text, top_k=4)
+            if sources:
+                passages_str = "\n\n".join(
+                    f"[{s['tag']}] ({s.get('filename', 'Doc')}{', p.' + str(s['page_number']) if s.get('page_number') else ''}):\n{s['content']}"
+                    for s in sources
+                )
+                context_msgs.append({"role": "system", "content": f"[Retrieved Documents Grounding]:\n{passages_str}"})
+
+    # Add historical branch messages
+    if session and parent_id:
+        branch_history = []
+        curr = db.query(Message).filter(Message.id == parent_id, Message.user_id == current_user.id).first()
+        while curr:
+            branch_history.append({"role": curr.role, "content": curr.content})
+            curr = db.query(Message).filter(Message.id == curr.parent_id, Message.user_id == current_user.id).first() if curr.parent_id else None
+        branch_history.reverse()
+        context_msgs.extend(branch_history[-10:])
+
+    # User message
+    user_msg_dict: dict = {"role": "user", "content": sanitized_text}
+    if req.image_base64:
+        user_msg_dict["image"] = {"mime_type": req.image_mime or "image/png", "data": req.image_base64}
+    context_msgs.append(user_msg_dict)
+
+    # Persist User message if not temporary
+    user_db_msg = None
+    if not req.is_temporary and session:
+        user_db_msg = Message(
+            session_id=session.id,
+            user_id=current_user.id,
+            parent_id=parent_id,
+            role="user",
+            content=user_text,
+            meta={"pii_hidden": pii_count, "has_image": bool(req.image_base64)},
+        )
+        db.add(user_db_msg)
+        db.commit()
+        db.refresh(user_db_msg)
+
+    def event_stream():
+        # Emit initial metadata event
+        yield f"data: {json.dumps({'type': 'init', 'session_id': session.id if session else None, 'user_message_id': user_db_msg.id if user_db_msg else None, 'router': route_info, 'pii_count': pii_count, 'sources': sources})}\n\n"
+
+        full_answer_parts = []
+        t_start = time.perf_counter()
+
+        try:
+            for kind, chunk in client.stream(
+                context_msgs,
+                temperature=req.temperature or route_info.get("temperature", 0.5),
+                max_tokens=1500,
+            ):
+                if kind == "text":
+                    full_answer_parts.append(chunk)
+                    yield f"data: {json.dumps({'type': 'chunk', 'content': chunk})}\n\n"
+        except Exception as e:
+            err_msg = f"Inference error: {type(e).__name__}: {str(e)[:200]}"
+            yield f"data: {json.dumps({'type': 'error', 'error': err_msg})}\n\n"
+            return
+
+        t_elapsed = time.perf_counter() - t_start
+        full_answer = "".join(full_answer_parts).strip()
+
+        # Restore PII if privacy shield was engaged
+        if privacy_map:
+            full_answer = privacy_shield.restore(full_answer, privacy_map)
+
+        # Calculate metrics
+        telemetry = calculate_metrics(
+            model_name=active_model,
+            prompt_text=sanitized_text,
+            completion_text=full_answer,
+            latency_seconds=t_elapsed,
+        )
+
+        # Follow-up questions generator
+        followups = []
+        try:
+            fup_prompt = [
+                {"role": "system", "content": "Suggest exactly 3 brief follow-up questions under 7 words each. One per line."},
+                {"role": "user", "content": f"Answer:\n{full_answer[:800]}"}
+            ]
+            fup_res = client.complete(fup_prompt, temperature=0.6, max_tokens=80)
+            lines = [l.strip().lstrip("0123456789.-•*#) ") for l in fup_res.split("\n") if l.strip()]
+            followups = [l for l in lines if 3 < len(l) < 65][:3]
+        except Exception:
+            pass
+
+        # Verification check if enabled
+        verifier_data = None
+        if req.enable_verifier:
+            try:
+                ver_engine = SelfVerificationEngine(client)
+                verifier_data = ver_engine.verify_answer(
+                    question=user_text,
+                    initial_answer=full_answer,
+                    evidence_passages=sources,
+                )
+            except Exception:
+                pass
+
+        # Persist Assistant message if not temporary
+        asst_msg_id = None
+        if not req.is_temporary and session and user_db_msg:
+            asst_meta = {
+                **telemetry,
+                "router": route_info,
+                "pii_hidden": pii_count,
+                "sources": sources,
+                "followups": followups,
+                "verifier": verifier_data,
+            }
+            asst_db_msg = Message(
+                session_id=session.id,
+                user_id=current_user.id,
+                parent_id=user_db_msg.id,
+                role="assistant",
+                content=full_answer,
+                meta=asst_meta,
+            )
+            db.add(asst_db_msg)
+            session.updated_at = time.time()
+            db.commit()
+            db.refresh(asst_db_msg)
+            asst_msg_id = asst_db_msg.id
+
+        yield f"data: {json.dumps({'type': 'done', 'assistant_message_id': asst_msg_id, 'full_answer': full_answer, 'telemetry': telemetry, 'followups': followups, 'verifier': verifier_data})}\n\n"
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+
+@router.post("/council")
+def ask_model_council(
+    req: CouncilRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """Model council endpoint: queries multiple models simultaneously and produces judge consensus."""
+    council = ModelCouncil(models=req.models)
+    return council.deliberate(req.message)
+
+
+@router.post("/rewind")
+def rewind_conversation(
+    req: RewindRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Rewinds context to target_message_id without deleting newer messages."""
+    target = db.query(Message).filter(Message.id == req.target_message_id, Message.user_id == current_user.id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Target message not found")
+    
+    # Trace path back to root
+    path = []
+    curr = target
+    while curr:
+        path.append(curr.id)
+        curr = db.query(Message).filter(Message.id == curr.parent_id, Message.user_id == current_user.id).first() if curr.parent_id else None
+    path.reverse()
+
+    return {"message": "Rewound successfully", "active_branch_ids": path, "target_id": target.id}
+
+
+@router.get("/tts")
+def text_to_speech(
+    text: str = Query(..., max_length=1500),
+    lang: str = Query("en"),
+):
+    """Text-to-speech audio synthesis via gTTS supporting English, Hindi, and Kannada."""
+    try:
+        from gtts import gTTS
+        import io
+        tts_lang = "hi" if lang == "hi" else "kn" if lang == "kn" else "en"
+        tts = gTTS(text=text[:1200], lang=tts_lang)
+        fp = io.BytesIO()
+        tts.write_to_fp(fp)
+        fp.seek(0)
+        return Response(content=fp.read(), media_type="audio/mpeg")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"TTS synthesis failed: {e}")

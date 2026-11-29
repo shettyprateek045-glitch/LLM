@@ -1,0 +1,506 @@
+import React, { useState, useEffect, useRef } from "react";
+import {
+  Send,
+  Sparkles,
+  Paperclip,
+  Volume2,
+  RotateCcw,
+  Rewind,
+  Copy,
+  Check,
+  Shield,
+  Layers,
+  CheckCircle2,
+  AlertTriangle,
+  XCircle,
+  HelpCircle,
+  ArrowRight,
+  StopCircle,
+} from "lucide-react";
+import { apiFetch, streamChat } from "../lib/api";
+
+interface ChatPageProps {
+  selectedModel: string;
+  isTemporary: boolean;
+  user: any;
+}
+
+export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, isTemporary, user }) => {
+  const [messages, setMessages] = useState<any[]>([]);
+  const [input, setInput] = useState("");
+  const [streaming, setStreaming] = useState(false);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<any[]>([]);
+  const [imageAttachment, setImageAttachment] = useState<{ base64: string; mime: string } | null>(null);
+  const [copiedId, setCopiedId] = useState<number | null>(null);
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    loadSessions();
+  }, [user]);
+
+  const loadSessions = async () => {
+    try {
+      const data = await apiFetch("/chat/sessions");
+      setSessions(data || []);
+      if (data && data.length > 0 && !sessionId) {
+        selectSession(data[0].id);
+      }
+    } catch {
+      // Ignored for unauthenticated/demo mode
+    }
+  };
+
+  const selectSession = async (id: string) => {
+    setSessionId(id);
+    try {
+      const data = await apiFetch(`/chat/sessions/${id}`);
+      setMessages(data.messages || []);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const createNewSession = async () => {
+    try {
+      const data = await apiFetch("/chat/sessions", {
+        method: "POST",
+        body: JSON.stringify({ title: "New Workspace Chat" }),
+      });
+      setSessionId(data.id);
+      setMessages([]);
+      loadSessions();
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
+  const handleSendMessage = async (textToSend?: string) => {
+    const text = (textToSend || input).trim();
+    if (!text && !imageAttachment) return;
+
+    if (!textToSend) setInput("");
+    const imgData = imageAttachment;
+    setImageAttachment(null);
+
+    // Optimistic user message
+    const tempUserMsg = {
+      id: Date.now(),
+      role: "user",
+      content: text,
+      image: imgData,
+      meta: {},
+    };
+
+    const tempAsstMsg = {
+      id: Date.now() + 1,
+      role: "assistant",
+      content: "",
+      meta: { streaming: true },
+    };
+
+    setMessages((prev) => [...prev, tempUserMsg, tempAsstMsg]);
+    setStreaming(true);
+
+    abortControllerRef.current = new AbortController();
+
+    try {
+      let accumulatedAnswer = "";
+      await streamChat(
+        {
+          session_id: sessionId,
+          message: text,
+          model: selectedModel,
+          enable_tools: true,
+          enable_web: true,
+          enable_rag: true,
+          enable_privacy_shield: true,
+          enable_verifier: true,
+          image_base64: imgData?.base64,
+          image_mime: imgData?.mime,
+          is_temporary: isTemporary,
+        },
+        (event) => {
+          if (event.type === "init") {
+            if (event.session_id && !sessionId) setSessionId(event.session_id);
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === tempAsstMsg.id
+                  ? { ...m, meta: { ...m.meta, router: event.router, sources: event.sources, pii_hidden: event.pii_count } }
+                  : m
+              )
+            );
+          } else if (event.type === "chunk") {
+            accumulatedAnswer += event.content;
+            setMessages((prev) =>
+              prev.map((m) => (m.id === tempAsstMsg.id ? { ...m, content: accumulatedAnswer } : m))
+            );
+          } else if (event.type === "done") {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === tempAsstMsg.id
+                  ? {
+                      ...m,
+                      content: event.full_answer,
+                      meta: {
+                        ...m.meta,
+                        ...event.telemetry,
+                        followups: event.followups,
+                        verifier: event.verifier,
+                        streaming: false,
+                      },
+                    }
+                  : m
+              )
+            );
+            loadSessions();
+          }
+        },
+        abortControllerRef.current.signal
+      );
+    } catch (err: any) {
+      if (err.name !== "AbortError") {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === tempAsstMsg.id
+              ? { ...m, content: `⚠️ Error: ${err.message}`, meta: { streaming: false } }
+              : m
+          )
+        );
+      }
+    } finally {
+      setStreaming(false);
+      abortControllerRef.current = null;
+    }
+  };
+
+  const handleStopGeneration = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      setStreaming(false);
+    }
+  };
+
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = reader.result as string;
+      const base64 = res.split(",")[1];
+      setImageAttachment({ base64, mime: file.type });
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const playTTS = async (text: string) => {
+    try {
+      const url = `http://localhost:8000/api/chat/tts?text=${encodeURIComponent(text.slice(0, 500))}&lang=en`;
+      const audio = new Audio(url);
+      audio.play();
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const handleCopy = (id: number, text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  const handleRewind = async (msgId: number) => {
+    try {
+      await apiFetch("/chat/rewind", {
+        method: "POST",
+        body: JSON.stringify({ target_message_id: msgId }),
+      });
+      // Truncate state visually to message
+      const idx = messages.findIndex((m) => m.id === msgId);
+      if (idx !== -1) {
+        setMessages(messages.slice(0, idx + 1));
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  return (
+    <div className="flex-1 flex overflow-hidden">
+      {/* Session List Sidebar */}
+      <div className="w-60 bg-navy-950 border-r border-slate-800 p-3 flex flex-col justify-between hidden md:flex">
+        <div className="space-y-2">
+          <button
+            onClick={createNewSession}
+            className="w-full py-2 px-3 bg-brand-blue/20 hover:bg-brand-blue/30 border border-brand-blue/40 text-brand-cyan rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition-all shadow-sm"
+          >
+            <Sparkles size={14} /> + New Workspace Chat
+          </button>
+          <div className="pt-2 text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-1">
+            Recent Conversations
+          </div>
+          <div className="space-y-1 overflow-y-auto max-h-[calc(100vh-220px)]">
+            {sessions.map((s) => (
+              <button
+                key={s.id}
+                onClick={() => selectSession(s.id)}
+                className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium truncate transition-all ${
+                  sessionId === s.id
+                    ? "bg-navy-800 text-white border border-slate-700/80"
+                    : "text-slate-400 hover:text-slate-200 hover:bg-slate-900"
+                }`}
+              >
+                {s.title || "Untitled Session"}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Main Chat Canvas */}
+      <div className="flex-1 flex flex-col bg-navy-900 relative">
+        {/* Messages Stream */}
+        <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6 max-w-4xl w-full mx-auto">
+          {messages.length === 0 ? (
+            <div className="h-full flex flex-col items-center justify-center text-center p-8 space-y-4 my-auto">
+              <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-brand-blue to-brand-cyan flex items-center justify-center text-white shadow-lg shadow-brand-blue/30">
+                <Sparkles size={24} />
+              </div>
+              <h3 className="text-xl font-bold text-white">How can NeuroPilot assist your workflow?</h3>
+              <p className="text-xs text-slate-400 max-w-md">
+                Ask complex engineering questions, upload documents for hybrid RAG analysis, execute
+                safe calculations, or request verified research.
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-w-lg w-full pt-2">
+                {[
+                  "Calculate compound interest on ₹5,00,000 at 9.2% for 6 years",
+                  "Explain the architecture of Hybrid RAG with Reciprocal Rank Fusion",
+                  "Write a high-performance Python LRU Cache with threading locks",
+                  "Search the web for the latest benchmarks on Gemini 3.5 models",
+                ].map((prompt, i) => (
+                  <button
+                    key={i}
+                    onClick={() => handleSendMessage(prompt)}
+                    className="p-3 text-left bg-navy-800 hover:bg-slate-800 border border-slate-700/60 rounded-xl text-xs text-slate-300 hover:text-white transition-all shadow-sm"
+                  >
+                    {prompt} &rarr;
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            messages.map((m) => {
+              const isUser = m.role === "user";
+              const routerMeta = m.meta?.router;
+              const verifierMeta = m.meta?.verifier;
+              const sources = m.meta?.sources || [];
+              const followups = m.meta?.followups || [];
+
+              return (
+                <div key={m.id} className={`flex flex-col ${isUser ? "items-end" : "items-start"} space-y-2`}>
+                  {/* Router Badge for Assistant */}
+                  {!isUser && routerMeta && (
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400 bg-navy-800/80 border border-slate-700/60 px-2.5 py-1 rounded-full shadow-sm">
+                      <span>{routerMeta.icon}</span>
+                      <span className="text-slate-200">{routerMeta.label}</span>
+                      <span className="text-slate-500">·</span>
+                      <span className="text-brand-cyan">{routerMeta.confidence_label}</span>
+                    </div>
+                  )}
+
+                  {/* Message Bubble */}
+                  <div
+                    className={`relative p-4 rounded-2xl max-w-2xl text-sm leading-relaxed shadow-sm ${
+                      isUser
+                        ? "bg-brand-blue text-white rounded-br-xs"
+                        : "bg-navy-800 border border-slate-700/70 text-slate-100 rounded-bl-xs"
+                    }`}
+                  >
+                    {m.image && (
+                      <img
+                        src={`data:${m.image.mime};base64,${m.image.base64}`}
+                        alt="User Upload"
+                        className="max-h-48 rounded-lg mb-2 border border-white/20"
+                      />
+                    )}
+
+                    <div className="whitespace-pre-wrap">{m.content}</div>
+
+                    {/* Sources Expander */}
+                    {sources.length > 0 && (
+                      <div className="mt-3 pt-3 border-t border-slate-700/60 space-y-1">
+                        <div className="text-[11px] font-semibold text-brand-cyan flex items-center gap-1">
+                          <Layers size={12} /> Sources Cited:
+                        </div>
+                        {sources.map((s: any, idx: number) => (
+                          <div key={idx} className="text-[11px] text-slate-300 bg-navy-900/60 p-1.5 rounded border border-slate-800">
+                            <span className="font-bold text-brand-blue">[{s.tag}]</span> {s.filename || "Document"} (p.{s.page_number || 1})
+                            <p className="text-[10px] text-slate-400 italic line-clamp-2 mt-0.5">{s.content}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Verifier Evidence Audit */}
+                    {verifierMeta && verifierMeta.claims && (
+                      <div className="mt-3 pt-2.5 border-t border-slate-700/60">
+                        <div className="text-[11px] font-semibold text-slate-300 mb-1 flex items-center gap-1">
+                          <CheckCircle2 size={12} className="text-emerald-400" /> Evidence Audit Summary:
+                        </div>
+                        <p className="text-[10px] text-slate-400 mb-2">{verifierMeta.summary_text}</p>
+                        <div className="space-y-1">
+                          {verifierMeta.claims.map((c: any, cIdx: number) => (
+                            <div key={cIdx} className="text-[10px] flex items-center gap-1.5">
+                              {c.status === "Supported" ? (
+                                <CheckCircle2 size={11} className="text-emerald-400 shrink-0" />
+                              ) : c.status === "Partly supported" ? (
+                                <AlertTriangle size={11} className="text-amber-400 shrink-0" />
+                              ) : c.status === "Unsupported" ? (
+                                <XCircle size={11} className="text-rose-400 shrink-0" />
+                              ) : (
+                                <HelpCircle size={11} className="text-slate-400 shrink-0" />
+                              )}
+                              <span className="text-slate-300 font-medium truncate">{c.claim}</span>
+                              <span className="text-slate-500 italic ml-auto text-[9px]">{c.status}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Action Bar for Assistant */}
+                    {!isUser && !m.meta?.streaming && (
+                      <div className="mt-3 pt-2 flex items-center justify-between text-[11px] text-slate-400 border-t border-slate-700/40">
+                        <div className="flex items-center gap-2">
+                          {m.meta?.total_tokens && (
+                            <span>{m.meta.total_tokens.toLocaleString()} tokens</span>
+                          )}
+                          {m.meta?.latency_seconds && (
+                            <>
+                              <span>·</span>
+                              <span>{m.meta.latency_seconds}s</span>
+                            </>
+                          )}
+                          {m.meta?.cost_formatted && (
+                            <>
+                              <span>·</span>
+                              <span className="text-emerald-400 font-medium">{m.meta.cost_formatted}</span>
+                            </>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => playTTS(m.content)}
+                            className="p-1 hover:text-white rounded hover:bg-slate-700"
+                            title="Read Aloud"
+                          >
+                            <Volume2 size={13} />
+                          </button>
+                          <button
+                            onClick={() => handleCopy(m.id, m.content)}
+                            className="p-1 hover:text-white rounded hover:bg-slate-700"
+                            title="Copy Response"
+                          >
+                            {copiedId === m.id ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                          </button>
+                          <button
+                            onClick={() => handleRewind(m.id)}
+                            className="p-1 hover:text-amber-400 rounded hover:bg-slate-700"
+                            title="Rewind to this Turn"
+                          >
+                            <Rewind size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Follow-up question chips */}
+                  {!isUser && followups.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 mt-1 max-w-2xl">
+                      {followups.map((f: string, fIdx: number) => (
+                        <button
+                          key={fIdx}
+                          onClick={() => handleSendMessage(f)}
+                          className="px-2.5 py-1 bg-navy-800/90 hover:bg-slate-800 border border-slate-700/70 text-slate-300 hover:text-brand-cyan rounded-lg text-xs font-medium transition-all flex items-center gap-1 shadow-sm"
+                        >
+                          <ArrowRight size={11} className="text-brand-cyan" /> {f}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+          <div ref={messagesEndRef} />
+        </div>
+
+        {/* Input Dock */}
+        <div className="p-4 bg-navy-950/90 border-t border-slate-800">
+          <div className="max-w-4xl mx-auto">
+            {imageAttachment && (
+              <div className="mb-2 p-2 bg-navy-800 rounded-lg border border-slate-700 flex items-center justify-between w-max gap-3">
+                <span className="text-xs text-brand-cyan font-medium">📷 Image Attached for Vision Analysis</span>
+                <button
+                  onClick={() => setImageAttachment(null)}
+                  className="text-slate-400 hover:text-white text-xs font-bold"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2 bg-navy-800 border border-slate-700/80 rounded-xl px-3 py-2 shadow-inner focus-within:border-brand-blue transition-all">
+              <label className="text-slate-400 hover:text-white cursor-pointer p-1">
+                <Paperclip size={18} />
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handleImageUpload}
+                  className="hidden"
+                />
+              </label>
+
+              <input
+                type="text"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && handleSendMessage()}
+                placeholder="Message NeuroPilot (math, docs, research, code, learning)..."
+                className="flex-1 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
+              />
+
+              {streaming ? (
+                <button
+                  onClick={handleStopGeneration}
+                  className="p-2 bg-rose-600 hover:bg-rose-500 text-white rounded-lg transition-all"
+                  title="Stop Generating"
+                >
+                  <StopCircle size={16} />
+                </button>
+              ) : (
+                <button
+                  onClick={() => handleSendMessage()}
+                  disabled={!input.trim() && !imageAttachment}
+                  className="p-2 bg-brand-blue hover:bg-blue-600 disabled:opacity-40 text-white rounded-lg transition-all shadow-sm"
+                  title="Send Message"
+                >
+                  <Send size={16} />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,197 @@
+import React, { useState, useEffect } from "react";
+import { Sidebar } from "./components/Sidebar";
+import { Header } from "./components/Header";
+import { AuthModal } from "./components/AuthModal";
+
+// Pages
+import { DashboardPage } from "./pages/DashboardPage";
+import { ChatPage } from "./pages/ChatPage";
+import { KnowledgePage } from "./pages/KnowledgePage";
+import { AgentsPage } from "./pages/AgentsPage";
+import { ResearchPage } from "./pages/ResearchPage";
+import { CodePage } from "./pages/CodePage";
+import { LearningPage } from "./pages/LearningPage";
+import { TasksPage } from "./pages/TasksPage";
+import { HistoryPage } from "./pages/HistoryPage";
+import { MemoryPage } from "./pages/MemoryPage";
+import { AnalyticsPage } from "./pages/AnalyticsPage";
+import { SettingsPage } from "./pages/SettingsPage";
+
+import { apiFetch, removeToken, setToken } from "./lib/api";
+
+export function App() {
+  const [currentTab, setCurrentTab] = useState("dashboard");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [theme, setTheme] = useState("dark");
+  const [user, setUser] = useState<any | null>(null);
+  const [isAuthOpen, setIsAuthOpen] = useState(false);
+
+  // System & Model settings
+  const [modelsCatalog, setModelsCatalog] = useState<Record<string, any>>({
+    "gemini-3.5-flash-lite": {
+      label: "Gemini 3.5 Flash Lite",
+      capabilities: ["chat", "tools", "vision", "embeddings"],
+    },
+    "gemini-3.5-flash": {
+      label: "Gemini 3.5 Flash",
+      capabilities: ["chat", "tools", "vision"],
+    },
+    "llama-3.3-70b-versatile": {
+      label: "Llama 3.3 70B (Groq)",
+      capabilities: ["chat", "tools"],
+    },
+    "gpt-4o-mini": {
+      label: "GPT-4o Mini",
+      capabilities: ["chat", "tools", "vision"],
+    },
+    "llama3.2": {
+      label: "Ollama Llama 3.2 (Local)",
+      capabilities: ["chat", "tools"],
+    },
+  });
+  const [selectedModel, setSelectedModel] = useState("gemini-3.5-flash-lite");
+  const [isTemporary, setIsTemporary] = useState(false);
+
+  useEffect(() => {
+    loadUser();
+    loadCatalog();
+  }, []);
+
+  const loadUser = async () => {
+    try {
+      const u = await apiFetch("/auth/me");
+      setUser(u);
+    } catch {
+      // Auto-login or create default demo user for seamless local testing
+      try {
+        const res = await apiFetch("/auth/login", {
+          method: "POST",
+          body: JSON.stringify({ email: "demo@neuropilot.ai", password: "Password123!" }),
+        });
+        setToken(res.access_token);
+        setUser(res.user);
+      } catch {
+        try {
+          const res = await apiFetch("/auth/signup", {
+            method: "POST",
+            body: JSON.stringify({
+              name: "AI Architect",
+              email: "demo@neuropilot.ai",
+              password: "Password123!",
+            }),
+          });
+          setToken(res.access_token);
+          setUser(res.user);
+        } catch {}
+      }
+    }
+  };
+
+  const loadCatalog = async () => {
+    try {
+      const data = await apiFetch("/settings/models");
+      if (data.models) setModelsCatalog(data.models);
+      if (data.default_model) setSelectedModel(data.default_model);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const handleLogout = () => {
+    removeToken();
+    setUser(null);
+  };
+
+  const toggleTheme = () => {
+    const nextTheme = theme === "dark" ? "light" : "dark";
+    setTheme(nextTheme);
+    if (nextTheme === "dark") {
+      document.documentElement.classList.add("dark");
+    } else {
+      document.documentElement.classList.remove("dark");
+    }
+  };
+
+  const renderContent = () => {
+    switch (currentTab) {
+      case "dashboard":
+        return <DashboardPage setCurrentTab={setCurrentTab} user={user} />;
+      case "chat":
+        return <ChatPage selectedModel={selectedModel} isTemporary={isTemporary} user={user} />;
+      case "knowledge":
+        return <KnowledgePage />;
+      case "agents":
+        return <AgentsPage />;
+      case "research":
+        return <ResearchPage />;
+      case "code":
+        return <CodePage />;
+      case "learning":
+        return <LearningPage />;
+      case "tasks":
+        return <TasksPage />;
+      case "history":
+        return <HistoryPage setCurrentTab={setCurrentTab} />;
+      case "memory":
+        return <MemoryPage />;
+      case "analytics":
+        return <AnalyticsPage />;
+      case "settings":
+        return <SettingsPage user={user} onUpdateUser={setUser} />;
+      default:
+        return <DashboardPage setCurrentTab={setCurrentTab} user={user} />;
+    }
+  };
+
+  const pageTitles: Record<string, string> = {
+    dashboard: "Workspace Dashboard",
+    chat: "AI Conversation & Reasoning",
+    knowledge: "Knowledge Base & Hybrid RAG",
+    agents: "Multi-Agent State Graph",
+    research: "Deep Research Assistant",
+    code: "AI Software Engineering",
+    learning: "Learning & Quiz Assistant",
+    tasks: "Task Automation Queue",
+    history: "Conversation History",
+    memory: "Personalized Memory Cards",
+    analytics: "Real Telemetry & Analytics",
+    settings: "Workspace Settings",
+  };
+
+  return (
+    <div className="flex h-screen w-screen overflow-hidden bg-navy-950 text-slate-100">
+      <Sidebar
+        currentTab={currentTab}
+        setCurrentTab={setCurrentTab}
+        collapsed={sidebarCollapsed}
+        setCollapsed={setSidebarCollapsed}
+        user={user}
+        onOpenAuth={() => setIsAuthOpen(true)}
+        onLogout={handleLogout}
+        theme={theme}
+        toggleTheme={toggleTheme}
+      />
+
+      <div className="flex-1 flex flex-col overflow-hidden">
+        <Header
+          title={pageTitles[currentTab] || "NeuroPilot Workspace"}
+          selectedModel={selectedModel}
+          setSelectedModel={setSelectedModel}
+          modelsCatalog={modelsCatalog}
+          isTemporary={isTemporary}
+          setIsTemporary={setIsTemporary}
+        />
+
+        <main className="flex-1 flex overflow-hidden">{renderContent()}</main>
+      </div>
+
+      <AuthModal
+        isOpen={isAuthOpen}
+        onClose={() => setIsAuthOpen(false)}
+        onSuccess={(u) => setUser(u)}
+      />
+    </div>
+  );
+}
+
+export default App;
