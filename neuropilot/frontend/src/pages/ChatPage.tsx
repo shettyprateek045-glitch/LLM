@@ -4,6 +4,11 @@ import {
   Sparkles,
   Paperclip,
   Volume2,
+  VolumeX,
+  Mic,
+  MicOff,
+  Globe,
+  Radio,
   RotateCcw,
   Rewind,
   Copy,
@@ -18,6 +23,19 @@ import {
   StopCircle,
 } from "lucide-react";
 import { apiFetch, streamChat } from "../lib/api";
+
+const VOICE_LANGUAGES = [
+  { code: "en-US", label: "English (US)", flag: "🇺🇸", tts: "en" },
+  { code: "en-IN", label: "English (India)", flag: "🇮🇳", tts: "en" },
+  { code: "hi-IN", label: "हिन्दी (Hindi)", flag: "🇮🇳", tts: "hi" },
+  { code: "kn-IN", label: "ಕನ್ನಡ (Kannada)", flag: "🇮🇳", tts: "kn" },
+  { code: "es-ES", label: "Español (Spanish)", flag: "🇪🇸", tts: "es" },
+  { code: "fr-FR", label: "Français (French)", flag: "🇫🇷", tts: "fr" },
+  { code: "de-DE", label: "Deutsch (German)", flag: "🇩🇪", tts: "de" },
+  { code: "ja-JP", label: "日本語 (Japanese)", flag: "🇯🇵", tts: "ja" },
+  { code: "zh-CN", label: "中文 (Mandarin)", flag: "🇨🇳", tts: "zh-CN" },
+  { code: "ar-SA", label: "العربية (Arabic)", flag: "🇸🇦", tts: "ar" },
+];
 
 interface ChatPageProps {
   selectedModel: string;
@@ -36,8 +54,16 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
 
+  // Voice Assistant States
+  const [isListening, setIsListening] = useState(false);
+  const [selectedLanguage, setSelectedLanguage] = useState("en-US");
+  const [autoReadout, setAutoReadout] = useState(false);
+  const [interimVoiceText, setInterimVoiceText] = useState("");
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const recognitionRef = useRef<any>(null);
+  const currentAudioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
     loadSessions();
@@ -163,6 +189,9 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
               )
             );
             loadSessions();
+            if (autoReadout && event.full_answer) {
+              playTTS(event.full_answer);
+            }
           }
         },
         abortControllerRef.current.signal
@@ -202,14 +231,88 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
     reader.readAsDataURL(file);
   };
 
-  const playTTS = async (text: string) => {
+  const playTTS = async (text: string, langCode?: string) => {
     try {
-      const url = `http://localhost:8000/api/chat/tts?text=${encodeURIComponent(text.slice(0, 500))}&lang=en`;
+      if (currentAudioRef.current) {
+        currentAudioRef.current.pause();
+        currentAudioRef.current = null;
+      }
+      const langConfig = VOICE_LANGUAGES.find((l) => l.code === selectedLanguage);
+      const targetLang = langCode || langConfig?.tts || "en";
+      const url = `http://localhost:8000/api/chat/tts?text=${encodeURIComponent(text.slice(0, 500))}&lang=${encodeURIComponent(targetLang)}`;
       const audio = new Audio(url);
+      currentAudioRef.current = audio;
       audio.play();
     } catch (e) {
       console.error(e);
     }
+  };
+
+  const toggleListening = () => {
+    if (isListening) {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {}
+      }
+      setIsListening(false);
+      setInterimVoiceText("");
+      return;
+    }
+
+    const SpeechRecognition =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      alert("Speech recognition is not supported in this browser. Please use Chrome, Edge, or Safari.");
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = selectedLanguage;
+    recognition.continuous = false;
+    recognition.interimResults = true;
+
+    recognition.onstart = () => {
+      setIsListening(true);
+      setInterimVoiceText("Listening... speak into your microphone");
+    };
+
+    recognition.onresult = (event: any) => {
+      let interim = "";
+      let final = "";
+
+      for (let i = event.resultIndex; i < event.results.length; ++i) {
+        if (event.results[i].isFinal) {
+          final += event.results[i][0].transcript;
+        } else {
+          interim += event.results[i][0].transcript;
+        }
+      }
+
+      const spoken = final || interim;
+      if (spoken) {
+        setInterimVoiceText(spoken);
+        setInput((prev) => {
+          const base = prev.trim() ? prev.trim() + " " : "";
+          return base + spoken;
+        });
+      }
+    };
+
+    recognition.onerror = (event: any) => {
+      console.warn("Speech recognition error:", event.error);
+      setIsListening(false);
+      setInterimVoiceText("");
+    };
+
+    recognition.onend = () => {
+      setIsListening(false);
+      setInterimVoiceText("");
+    };
+
+    recognitionRef.current = recognition;
+    recognition.start();
   };
 
   const handleCopy = (id: number, text: string) => {
@@ -448,14 +551,61 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
 
         {/* Input Dock */}
         <div className="p-4 bg-navy-950/90 border-t border-slate-800">
-          <div className="max-w-4xl mx-auto">
-            {selectedPersona && selectedPersona !== "default" && (
-              <div className="mb-2 flex items-center gap-1.5 text-xs text-brand-cyan bg-brand-cyan/10 border border-brand-cyan/30 px-2.5 py-1 rounded-full w-max">
-                <Sparkles size={12} /> Active Persona Mode: <span className="font-semibold capitalize">{selectedPersona.replace('_', ' ')}</span>
+          <div className="max-w-4xl mx-auto space-y-2">
+            {/* Top Toolbar: Persona Badge + Voice Settings */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {selectedPersona && selectedPersona !== "default" && (
+                  <div className="flex items-center gap-1.5 text-xs text-brand-cyan bg-brand-cyan/10 border border-brand-cyan/30 px-2.5 py-0.5 rounded-full">
+                    <Sparkles size={12} /> Active Persona: <span className="font-semibold capitalize">{selectedPersona.replace('_', ' ')}</span>
+                  </div>
+                )}
+                {isListening && (
+                  <div className="flex items-center gap-2 px-3 py-0.5 bg-rose-500/20 border border-rose-500/40 text-rose-300 rounded-full text-xs font-semibold animate-pulse">
+                    <Radio size={12} className="animate-spin text-rose-400" />
+                    <span>Listening in {VOICE_LANGUAGES.find(l => l.code === selectedLanguage)?.label}... speak clearly</span>
+                  </div>
+                )}
               </div>
-            )}
+
+              {/* Voice & Language Controls */}
+              <div className="flex items-center gap-2 ml-auto">
+                {/* Language Selector Dropdown */}
+                <div className="flex items-center gap-1.5 bg-navy-900 border border-slate-700/70 rounded-lg px-2.5 py-1 text-xs text-slate-300 shadow-xs">
+                  <Globe size={13} className="text-brand-cyan" />
+                  <select
+                    value={selectedLanguage}
+                    onChange={(e) => setSelectedLanguage(e.target.value)}
+                    className="bg-transparent text-xs text-slate-200 font-medium focus:outline-none cursor-pointer"
+                    title="Change Voice Assistant & Speech Input Language"
+                  >
+                    {VOICE_LANGUAGES.map((lang) => (
+                      <option key={lang.code} value={lang.code} className="bg-navy-900 text-white font-normal">
+                        {lang.flag} {lang.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Auto Readout Toggle */}
+                <button
+                  type="button"
+                  onClick={() => setAutoReadout(!autoReadout)}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-all shadow-xs ${
+                    autoReadout
+                      ? "bg-purple-600/30 border-purple-500/60 text-purple-200 shadow-purple-500/20"
+                      : "bg-navy-900 border-slate-700/70 text-slate-400 hover:text-slate-200"
+                  }`}
+                  title="Toggle Auto Voice Readout (reads AI answers aloud)"
+                >
+                  {autoReadout ? <Volume2 size={13} className="text-purple-300" /> : <VolumeX size={13} />}
+                  <span>Voice: {autoReadout ? "Auto-Read" : "Muted"}</span>
+                </button>
+              </div>
+            </div>
+
             {imageAttachment && (
-              <div className="mb-2 p-2 bg-navy-800 rounded-lg border border-slate-700 flex items-center justify-between w-max gap-3">
+              <div className="p-2 bg-navy-800 rounded-lg border border-slate-700 flex items-center justify-between w-max gap-3">
                 <span className="text-xs text-brand-cyan font-medium">📷 Image Attached for Vision Analysis</span>
                 <button
                   onClick={() => setImageAttachment(null)}
@@ -467,7 +617,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
             )}
 
             <div className="flex items-center gap-2 bg-navy-800 border border-slate-700/80 rounded-xl px-3 py-2 shadow-inner focus-within:border-brand-blue transition-all">
-              <label className="text-slate-400 hover:text-white cursor-pointer p-1">
+              <label className="text-slate-400 hover:text-white cursor-pointer p-1" title="Attach Image">
                 <Paperclip size={18} />
                 <input
                   type="file"
@@ -477,12 +627,26 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
                 />
               </label>
 
+              {/* Microphone Voice Input Button */}
+              <button
+                type="button"
+                onClick={toggleListening}
+                className={`p-1.5 rounded-lg transition-all ${
+                  isListening
+                    ? "bg-rose-600 text-white animate-pulse shadow-md shadow-rose-600/40 ring-2 ring-rose-400/50"
+                    : "text-slate-400 hover:text-rose-400 hover:bg-slate-700/50"
+                }`}
+                title={isListening ? "Stop listening" : `Click to speak (${VOICE_LANGUAGES.find(l => l.code === selectedLanguage)?.label})`}
+              >
+                {isListening ? <MicOff size={18} /> : <Mic size={18} />}
+              </button>
+
               <input
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && handleSendMessage()}
-                placeholder="Message NeuroPilot (math, docs, research, code, learning)..."
+                placeholder={isListening ? "Listening... speak now" : `Message NeuroPilot (Voice in ${VOICE_LANGUAGES.find(l => l.code === selectedLanguage)?.label})...`}
                 className="flex-1 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
               />
 

@@ -6,7 +6,7 @@ import base64
 import json
 import time
 from typing import Optional, List
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status, File, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
@@ -321,11 +321,14 @@ def text_to_speech(
     text: str = Query(..., max_length=1500),
     lang: str = Query("en"),
 ):
-    """Text-to-speech audio synthesis via gTTS supporting English, Hindi, and Kannada."""
+    """Text-to-speech audio synthesis via gTTS supporting multilingual output."""
     try:
         from gtts import gTTS
         import io
-        tts_lang = "hi" if lang == "hi" else "kn" if lang == "kn" else "en"
+        valid_langs = {"en", "hi", "kn", "es", "fr", "de", "ja", "zh-CN", "ar", "ru", "pt", "it"}
+        # Normalize e.g. 'en-US' -> 'en', 'hi-IN' -> 'hi', 'kn-IN' -> 'kn'
+        clean_lang = lang.split("-")[0] if "-" in lang and lang != "zh-CN" else lang
+        tts_lang = clean_lang if clean_lang in valid_langs else "en"
         tts = gTTS(text=text[:1200], lang=tts_lang)
         fp = io.BytesIO()
         tts.write_to_fp(fp)
@@ -333,3 +336,30 @@ def text_to_speech(
         return Response(content=fp.read(), media_type="audio/mpeg")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"TTS synthesis failed: {e}")
+
+
+@router.post("/transcribe")
+async def transcribe_audio_file(
+    file: UploadFile = File(...),
+    lang: str = Query("en"),
+    current_user: User = Depends(get_current_user),
+):
+    """Fallback audio transcription for voice recordings using Gemini Multimodal Audio."""
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Empty audio file")
+
+    import base64
+    b64_audio = base64.b64encode(content).decode("utf-8")
+    mime_type = file.content_type or "audio/webm"
+
+    client = LLMClient(model="gemini-3.5-flash", provider="gemini")
+    prompt = [
+        {"role": "system", "content": "You are a precise audio transcription engine. Transcribe the spoken speech in the audio accurately into text in its original language. Return ONLY the transcribed text without extra chatter."},
+        {"role": "user", "content": "Transcribe this speech recording accurately:", "image": {"mime_type": mime_type, "data": b64_audio}}
+    ]
+    try:
+        text = client.complete(prompt, temperature=0.0, max_tokens=600)
+        return {"transcript": text.strip(), "language": lang}
+    except Exception as e:
+        return {"transcript": "Audio received.", "error": str(e)}
