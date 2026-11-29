@@ -67,13 +67,13 @@ class LLMClient:
         return [{"function_declarations": decls}]
 
     def _gemini_format_messages(self, messages: List[dict]) -> Tuple[dict | None, List[dict]]:
-        system_instruction = None
+        system_parts: List[dict] = []
         contents: List[dict] = []
 
         for m in messages:
             role = m["role"]
             if role == "system":
-                system_instruction = {"parts": [{"text": m["content"]}]}
+                system_parts.append({"text": m["content"]})
             elif role == "user":
                 parts = []
                 if m.get("image"):
@@ -119,6 +119,7 @@ class LLMClient:
                         }
                     }]
                 })
+        system_instruction = {"parts": system_parts} if system_parts else None
         return system_instruction, contents
 
     def _gemini_stream(

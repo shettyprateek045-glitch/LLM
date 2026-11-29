@@ -449,6 +449,11 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
         {/* Input Dock */}
         <div className="p-4 bg-navy-950/90 border-t border-slate-800">
           <div className="max-w-4xl mx-auto">
+            {selectedPersona && selectedPersona !== "default" && (
+              <div className="mb-2 flex items-center gap-1.5 text-xs text-brand-cyan bg-brand-cyan/10 border border-brand-cyan/30 px-2.5 py-1 rounded-full w-max">
+                <Sparkles size={12} /> Active Persona Mode: <span className="font-semibold capitalize">{selectedPersona.replace('_', ' ')}</span>
+              </div>
+            )}
             {imageAttachment && (
               <div className="mb-2 p-2 bg-navy-800 rounded-lg border border-slate-700 flex items-center justify-between w-max gap-3">
                 <span className="text-xs text-brand-cyan font-medium">📷 Image Attached for Vision Analysis</span>

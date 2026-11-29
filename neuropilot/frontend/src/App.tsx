@@ -4,6 +4,7 @@ import { Header } from "./components/Header";
 import { AuthModal } from "./components/AuthModal";
 
 // Pages
+import { OverviewPage } from "./pages/OverviewPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { ChatPage } from "./pages/ChatPage";
 import { KnowledgePage } from "./pages/KnowledgePage";
@@ -63,27 +64,33 @@ export function App() {
       const u = await apiFetch("/auth/me");
       setUser(u);
     } catch {
-      // Auto-login or create default demo user for seamless local testing
+      removeToken();
+      setUser(null);
+    }
+  };
+
+  const handleEnterGuest = async () => {
+    try {
+      const res = await apiFetch("/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email: "demo@neuropilot.ai", password: "Password123!" }),
+      });
+      setToken(res.access_token);
+      setUser(res.user);
+    } catch {
       try {
-        const res = await apiFetch("/auth/login", {
+        const res = await apiFetch("/auth/signup", {
           method: "POST",
-          body: JSON.stringify({ email: "demo@neuropilot.ai", password: "Password123!" }),
+          body: JSON.stringify({
+            name: "AI Architect",
+            email: "demo@neuropilot.ai",
+            password: "Password123!",
+          }),
         });
         setToken(res.access_token);
         setUser(res.user);
-      } catch {
-        try {
-          const res = await apiFetch("/auth/signup", {
-            method: "POST",
-            body: JSON.stringify({
-              name: "AI Architect",
-              email: "demo@neuropilot.ai",
-              password: "Password123!",
-            }),
-          });
-          setToken(res.access_token);
-          setUser(res.user);
-        } catch {}
+      } catch (e) {
+        console.error("Guest login error:", e);
       }
     }
   };
@@ -158,6 +165,22 @@ export function App() {
     analytics: "Real Telemetry & Analytics",
     settings: "Workspace Settings",
   };
+
+  if (!user) {
+    return (
+      <div className="min-h-screen w-full bg-gradient-to-br from-purple-50 via-purple-100/50 to-indigo-50">
+        <OverviewPage
+          onOpenAuth={() => setIsAuthOpen(true)}
+          onEnterGuest={handleEnterGuest}
+        />
+        <AuthModal
+          isOpen={isAuthOpen}
+          onClose={() => setIsAuthOpen(false)}
+          onSuccess={(u) => setUser(u)}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-navy-950 text-slate-100">

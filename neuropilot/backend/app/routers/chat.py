@@ -123,8 +123,10 @@ def send_chat_message(
 
     # Add system persona
     persona_key = req.persona or (session.persona.lower() if session and session.persona else "default")
+    if session and req.persona:
+        session.persona = req.persona
     persona_text = settings.PERSONA_PROMPTS.get(persona_key, settings.PERSONA_PROMPTS.get("default", ""))
-    system_prompt = f"{persona_text}\nYou are operating in NeuroPilot. Always be accurate, rigorous, and adhere to this persona voice."
+    system_prompt = f"CRITICAL PERSONA DIRECTIVE:\n{persona_text}\nYou are operating in NeuroPilot. You MUST strictly adopt and maintain this persona voice throughout your entire response."
     
     # Retrieve user memories
     if not req.is_temporary:
@@ -252,27 +254,30 @@ def send_chat_message(
         # Persist Assistant message if not temporary
         asst_msg_id = None
         if not req.is_temporary and session and user_db_msg:
-            asst_meta = {
-                **telemetry,
-                "router": route_info,
-                "pii_hidden": pii_count,
-                "sources": sources,
-                "followups": followups,
-                "verifier": verifier_data,
-            }
-            asst_db_msg = Message(
-                session_id=session.id,
-                user_id=current_user.id,
-                parent_id=user_db_msg.id,
-                role="assistant",
-                content=full_answer,
-                meta=asst_meta,
-            )
-            db.add(asst_db_msg)
-            session.updated_at = time.time()
-            db.commit()
-            db.refresh(asst_db_msg)
-            asst_msg_id = asst_db_msg.id
+            try:
+                asst_meta = {
+                    **telemetry,
+                    "router": route_info,
+                    "pii_hidden": pii_count,
+                    "sources": sources,
+                    "followups": followups,
+                    "verifier": verifier_data,
+                }
+                asst_db_msg = Message(
+                    session_id=session.id,
+                    user_id=current_user.id,
+                    parent_id=user_db_msg.id,
+                    role="assistant",
+                    content=full_answer,
+                    meta=asst_meta,
+                )
+                db.add(asst_db_msg)
+                session.updated_at = datetime.datetime.utcnow()
+                db.commit()
+                db.refresh(asst_db_msg)
+                asst_msg_id = asst_db_msg.id
+            except Exception as pe:
+                db.rollback()
 
         yield f"data: {json.dumps({'type': 'done', 'assistant_message_id': asst_msg_id, 'full_answer': full_answer, 'telemetry': telemetry, 'followups': followups, 'verifier': verifier_data})}\n\n"
 

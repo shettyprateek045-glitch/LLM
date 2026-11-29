@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     
     # Default Routing
     DEFAULT_PROVIDER: str = "gemini"
-    DEFAULT_MODEL: str = "gemini-3.5-flash-lite"
+    DEFAULT_MODEL: str = "gemini-3.5-flash"
     
     # Uploads & Storage
     MAX_UPLOAD_MB: int = 25
