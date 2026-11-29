@@ -176,6 +176,15 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
             setMessages((prev) =>
               prev.map((m) => (m.id === tempAsstMsg.id ? { ...m, content: accumulatedAnswer } : m))
             );
+          } else if (event.type === "error") {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === tempAsstMsg.id
+                  ? { ...m, content: `⚠️ ${event.error || "Inference error"}`, meta: { streaming: false } }
+                  : m
+              )
+            );
+            setStreaming(false);
           } else if (event.type === "done") {
             setMessages((prev) =>
               prev.map((m) =>

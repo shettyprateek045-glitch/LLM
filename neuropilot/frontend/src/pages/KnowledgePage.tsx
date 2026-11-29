@@ -347,22 +347,22 @@ export const KnowledgePage: React.FC = () => {
               </select>
             </div>
 
-            <div>
+            <div className="flex flex-col justify-between">
               <label className="block text-xs font-semibold text-slate-300 mb-1">
                 Focus Area / Research Query (Optional)
               </label>
-              <div className="flex gap-2">
+              <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   type="text"
                   value={focusTopic}
                   onChange={(e) => setFocusTopic(e.target.value)}
                   placeholder="e.g. SLA terms, architecture, pricing"
-                  className="flex-1 bg-navy-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500 placeholder-slate-500"
+                  className="flex-1 min-w-0 bg-navy-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500 placeholder-slate-500"
                 />
                 <button
                   onClick={handleRunComparison}
                   disabled={comparing || !doc1Id || !doc2Id}
-                  className="px-4 py-2 bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm shrink-0"
+                  className="px-3.5 py-2 bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all shadow-sm shrink-0"
                 >
                   <Sparkles size={13} />
                   {comparing ? "Synthesizing..." : "Run Diff"}

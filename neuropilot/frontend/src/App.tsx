@@ -50,7 +50,7 @@ export function App() {
       capabilities: ["chat", "tools"],
     },
   });
-  const [selectedModel, setSelectedModel] = useState("gemini-3.5-flash-lite");
+  const [selectedModel, setSelectedModel] = useState("gemini-3.5-flash");
   const [selectedPersona, setSelectedPersona] = useState("default");
   const [isTemporary, setIsTemporary] = useState(false);
 

@@ -21,6 +21,24 @@ class LLMClient:
         self.provider = provider or catalog_entry.get("provider", settings.DEFAULT_PROVIDER)
         self.timeout = 60.0
 
+        # Auto-fallback: if third-party provider key is missing, route safely to Gemini 3.5 Flash
+        if self.provider == "groq" and not settings.GROQ_API_KEY:
+            self.provider = "gemini"
+            self.model = "gemini-3.5-flash"
+        elif self.provider == "openai" and not settings.OPENAI_API_KEY:
+            self.provider = "gemini"
+            self.model = "gemini-3.5-flash"
+        elif self.provider == "mistral" and not settings.MISTRAL_API_KEY:
+            self.provider = "gemini"
+            self.model = "gemini-3.5-flash"
+        elif self.provider == "huggingface" and not settings.HUGGINGFACE_API_KEY:
+            self.provider = "gemini"
+            self.model = "gemini-3.5-flash"
+
+        # If model is flash-lite or deprecated alias, route to gemini-3.5-flash for verified quota stability
+        if self.provider == "gemini" and (self.model in ("gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite") or not self.model.startswith("gemini-")):
+            self.model = "gemini-3.5-flash"
+
         if os.environ.get("FAKE_LLM", "").lower() in ("true", "1", "yes") or self.provider == "fake":
             self.provider = "fake"
             self.fake = FakeLLM()
@@ -139,37 +157,59 @@ class LLMClient:
 
         calls = []
         raw_parts = []
-        with httpx.stream("POST", url, json=payload, timeout=self.timeout) as resp:
-            if resp.status_code != 200:
-                body = resp.read().decode("utf-8", errors="replace")
-                raise RuntimeError(f"Gemini API error ({resp.status_code}): {body}")
-            for line in resp.iter_lines():
-                if line.startswith("data:"):
-                    line_data = line[5:].strip()
-                    if not line_data:
-                        continue
-                    try:
-                        chunk = json.loads(line_data)
-                    except json.JSONDecodeError:
-                        continue
-                    candidates = chunk.get("candidates", [])
-                    if not candidates:
-                        continue
-                    parts = candidates[0].get("content", {}).get("parts", [])
-                    for p in parts:
-                        raw_parts.append(p)
-                        if "text" in p and p["text"]:
-                            yield "text", p["text"]
-                        if "functionCall" in p:
-                            fc = p["functionCall"]
-                            call_id = fc.get("id") or f"call_{len(calls)}"
-                            calls.append({
-                                "id": call_id,
-                                "name": fc.get("name"),
-                                "arguments": json.dumps(fc.get("args", {})),
-                                "thoughtSignature": p.get("thoughtSignature"),
-                                "_raw_part": p,
-                            })
+
+        # Stream generator with fallback model if quota (429) is temporarily reached
+        models_to_try = [self.model]
+        if "gemini-3-flash-preview" not in models_to_try:
+            models_to_try.append("gemini-3-flash-preview")
+        if "gemini-3.5-flash" not in models_to_try:
+            models_to_try.append("gemini-3.5-flash")
+
+        success = False
+        last_error = ""
+
+        for candidate_model in models_to_try:
+            target_url = f"{self.base_url}/models/{candidate_model}:streamGenerateContent?alt=sse&key={self.api_key}"
+            with httpx.stream("POST", target_url, json=payload, timeout=self.timeout) as resp:
+                if resp.status_code == 429:
+                    last_error = "Gemini API quota (429) hit; trying fallback model"
+                    continue
+                if resp.status_code != 200:
+                    body = resp.read().decode("utf-8", errors="replace")
+                    raise RuntimeError(f"Gemini API error ({resp.status_code}): {body}")
+                for line in resp.iter_lines():
+                    if line.startswith("data:"):
+                        line_data = line[5:].strip()
+                        if not line_data:
+                            continue
+                        try:
+                            chunk = json.loads(line_data)
+                        except json.JSONDecodeError:
+                            continue
+                        candidates = chunk.get("candidates", [])
+                        if not candidates:
+                            continue
+                        parts = candidates[0].get("content", {}).get("parts", [])
+                        for p in parts:
+                            raw_parts.append(p)
+                            if "text" in p and p["text"]:
+                                yield "text", p["text"]
+                            if "functionCall" in p:
+                                fc = p["functionCall"]
+                                call_id = fc.get("id") or f"call_{len(calls)}"
+                                calls.append({
+                                    "id": call_id,
+                                    "name": fc.get("name"),
+                                    "arguments": json.dumps(fc.get("args", {})),
+                                    "thoughtSignature": p.get("thoughtSignature"),
+                                    "_raw_part": p,
+                                })
+                success = True
+                break
+
+        if not success and last_error:
+            raise RuntimeError(f"Gemini API rate limit: {last_error}")
+
         if calls:
             yield "tool_calls", calls
             yield "_gemini_raw_parts", raw_parts
