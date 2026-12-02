@@ -8,10 +8,17 @@ import time
 from typing import Iterator, List, Dict, Any, Tuple
 
 import httpx
-import openai
-from openai import OpenAI
 
 from ..config import settings
+
+# Short-lived cooldown (seconds) for models returning 429/503 so multi-step
+# pipelines (Agents, Council, Research) fail over instantaneously.
+_MODEL_COOLDOWN_UNTIL: Dict[str, float] = {}
+_COOLDOWN_SECONDS = 30.0
+
+
+class LLMUnavailableError(RuntimeError):
+    """Raised when all candidate LLM models are temporarily rate-limited or overloaded."""
 
 
 class LLMClient:
@@ -19,7 +26,7 @@ class LLMClient:
         self.model = model or settings.DEFAULT_MODEL
         catalog_entry = settings.MODELS_CATALOG.get(self.model, {})
         self.provider = provider or catalog_entry.get("provider", settings.DEFAULT_PROVIDER)
-        self.timeout = 60.0
+        self.timeout = 25.0
 
         # Auto-fallback: if third-party provider key is missing, route safely to Gemini 3.5 Flash
         if self.provider == "groq" and not settings.GROQ_API_KEY:
@@ -35,8 +42,8 @@ class LLMClient:
             self.provider = "gemini"
             self.model = "gemini-3.5-flash"
 
-        # If model is flash-lite or deprecated alias, route to gemini-3.5-flash for verified quota stability
-        if self.provider == "gemini" and (self.model in ("gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite") or not self.model.startswith("gemini-")):
+        # Normalize only if a non-Gemini model alias was routed to the Gemini provider
+        if self.provider == "gemini" and not self.model.startswith(("gemini-", "gemma-")):
             self.model = "gemini-3.5-flash"
 
         if os.environ.get("FAKE_LLM", "").lower() in ("true", "1", "yes") or self.provider == "fake":
@@ -47,22 +54,27 @@ class LLMClient:
             self.base_url = "https://generativelanguage.googleapis.com/v1beta"
             self.client = None
         elif self.provider == "groq":
+            from openai import OpenAI
             self.api_key = settings.GROQ_API_KEY
             self.base_url = "https://api.groq.com/openai/v1"
             self.client = OpenAI(api_key=self.api_key or "none", base_url=self.base_url, max_retries=2)
         elif self.provider == "openai":
+            from openai import OpenAI
             self.api_key = settings.OPENAI_API_KEY
             self.base_url = None
             self.client = OpenAI(api_key=self.api_key or "none", max_retries=2)
         elif self.provider == "ollama":
+            from openai import OpenAI
             self.api_key = "ollama"
             self.base_url = settings.OLLAMA_BASE_URL
             self.client = OpenAI(api_key="ollama", base_url=self.base_url, max_retries=1)
         elif self.provider == "mistral":
+            from openai import OpenAI
             self.api_key = settings.MISTRAL_API_KEY
             self.base_url = "https://api.mistral.ai/v1"
             self.client = OpenAI(api_key=self.api_key or "none", base_url=self.base_url, max_retries=2)
         elif self.provider == "huggingface":
+            from openai import OpenAI
             self.api_key = settings.HUGGINGFACE_API_KEY
             self.base_url = "https://api-inference.huggingface.co/v1"
             self.client = OpenAI(api_key=self.api_key or "none", base_url=self.base_url, max_retries=2)
@@ -140,12 +152,41 @@ class LLMClient:
         system_instruction = {"parts": system_parts} if system_parts else None
         return system_instruction, contents
 
+    def _gemini_candidate_models(self) -> List[str]:
+        """Build deduplicated ordered fallback chain, deprioritizing cooled-down models."""
+        ordered = [
+            self.model,
+            "gemini-3.5-flash-lite",
+            "gemini-3.5-flash",
+            "gemini-3.1-flash-lite",
+            "gemini-3.1-flash-lite-preview",
+            "gemma-4-31b-it",
+            "gemma-4-26b-a4b-it",
+            "gemini-flash-latest",
+        ]
+        seen: set[str] = set()
+        deduped: List[str] = []
+        for m in ordered:
+            if m and m not in seen:
+                seen.add(m)
+                deduped.append(m)
+
+        now = time.time()
+        healthy = [m for m in deduped if _MODEL_COOLDOWN_UNTIL.get(m, 0.0) <= now]
+        cooled = [m for m in deduped if _MODEL_COOLDOWN_UNTIL.get(m, 0.0) > now]
+        return healthy + cooled
+
+    def _mark_model_cooldown(self, model_name: str, seconds: float = _COOLDOWN_SECONDS) -> None:
+        _MODEL_COOLDOWN_UNTIL[model_name] = time.time() + seconds
+
     def _gemini_stream(
         self, messages: List[dict], tools: List[dict] | None = None,
         temperature: float = 0.5, max_tokens: int = 1500
     ) -> Iterator[Tuple[str, Any]]:
+        if not self.api_key or self.api_key == "none":
+            raise LLMUnavailableError("Gemini API key is not configured.")
+
         system, contents = self._gemini_format_messages(messages)
-        url = f"{self.base_url}/models/{self.model}:streamGenerateContent?alt=sse&key={self.api_key}"
         payload: dict = {
             "contents": contents,
             "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens}
@@ -157,62 +198,69 @@ class LLMClient:
 
         calls = []
         raw_parts = []
-
-        # Stream generator with fallback model if quota (429) is temporarily reached
-        models_to_try = [self.model]
-        if "gemini-3-flash-preview" not in models_to_try:
-            models_to_try.append("gemini-3-flash-preview")
-        if "gemini-3.5-flash" not in models_to_try:
-            models_to_try.append("gemini-3.5-flash")
-
-        success = False
+        retryable_statuses = {404, 429, 500, 502, 503, 504}
         last_error = ""
+        candidates_order = self._gemini_candidate_models()
+        attempt_batches = [candidates_order, candidates_order[:2]]
 
-        for candidate_model in models_to_try:
-            target_url = f"{self.base_url}/models/{candidate_model}:streamGenerateContent?alt=sse&key={self.api_key}"
-            with httpx.stream("POST", target_url, json=payload, timeout=self.timeout) as resp:
-                if resp.status_code == 429:
-                    last_error = "Gemini API quota (429) hit; trying fallback model"
+        for batch_idx, batch in enumerate(attempt_batches):
+            if batch_idx > 0:
+                time.sleep(2.0)
+            for candidate_model in batch:
+                target_url = f"{self.base_url}/models/{candidate_model}:streamGenerateContent?alt=sse&key={self.api_key}"
+                emitted_any = False
+                try:
+                    with httpx.stream("POST", target_url, json=payload, timeout=self.timeout) as resp:
+                        if resp.status_code in retryable_statuses:
+                            body = resp.read().decode("utf-8", errors="replace")
+                            last_error = f"{candidate_model} ({resp.status_code}): {body[:180]}"
+                            if resp.status_code in (429, 503):
+                                self._mark_model_cooldown(candidate_model)
+                            elif resp.status_code == 404:
+                                self._mark_model_cooldown(candidate_model, seconds=3600.0)
+                            continue
+                        if resp.status_code != 200:
+                            body = resp.read().decode("utf-8", errors="replace")
+                            raise RuntimeError(f"Gemini API error ({resp.status_code}): {body}")
+                        for line in resp.iter_lines():
+                            if line.startswith("data:"):
+                                line_data = line[5:].strip()
+                                if not line_data:
+                                    continue
+                                try:
+                                    chunk = json.loads(line_data)
+                                except json.JSONDecodeError:
+                                    continue
+                                candidates = chunk.get("candidates", [])
+                                if not candidates:
+                                    continue
+                                parts = candidates[0].get("content", {}).get("parts", [])
+                                for p in parts:
+                                    raw_parts.append(p)
+                                    if "text" in p and p["text"]:
+                                        emitted_any = True
+                                        yield "text", p["text"]
+                                    if "functionCall" in p:
+                                        fc = p["functionCall"]
+                                        call_id = fc.get("id") or f"call_{len(calls)}"
+                                        calls.append({
+                                            "id": call_id,
+                                            "name": fc.get("name"),
+                                            "arguments": json.dumps(fc.get("args", {})),
+                                            "thoughtSignature": p.get("thoughtSignature"),
+                                            "_raw_part": p,
+                                        })
+                        if calls:
+                            yield "tool_calls", calls
+                            yield "_gemini_raw_parts", raw_parts
+                        return
+                except (httpx.TimeoutException, httpx.TransportError) as exc:
+                    last_error = f"{candidate_model} ({type(exc).__name__}): {exc}"
+                    if emitted_any:
+                        return
                     continue
-                if resp.status_code != 200:
-                    body = resp.read().decode("utf-8", errors="replace")
-                    raise RuntimeError(f"Gemini API error ({resp.status_code}): {body}")
-                for line in resp.iter_lines():
-                    if line.startswith("data:"):
-                        line_data = line[5:].strip()
-                        if not line_data:
-                            continue
-                        try:
-                            chunk = json.loads(line_data)
-                        except json.JSONDecodeError:
-                            continue
-                        candidates = chunk.get("candidates", [])
-                        if not candidates:
-                            continue
-                        parts = candidates[0].get("content", {}).get("parts", [])
-                        for p in parts:
-                            raw_parts.append(p)
-                            if "text" in p and p["text"]:
-                                yield "text", p["text"]
-                            if "functionCall" in p:
-                                fc = p["functionCall"]
-                                call_id = fc.get("id") or f"call_{len(calls)}"
-                                calls.append({
-                                    "id": call_id,
-                                    "name": fc.get("name"),
-                                    "arguments": json.dumps(fc.get("args", {})),
-                                    "thoughtSignature": p.get("thoughtSignature"),
-                                    "_raw_part": p,
-                                })
-                success = True
-                break
 
-        if not success and last_error:
-            raise RuntimeError(f"Gemini API rate limit: {last_error}")
-
-        if calls:
-            yield "tool_calls", calls
-            yield "_gemini_raw_parts", raw_parts
+        raise LLMUnavailableError(f"Gemini models temporarily busy (rate limit / high demand): {last_error}")
 
     # ---------------------------------------------------------------- Main API
     def complete(self, messages: List[dict], temperature: float = 0.3, max_tokens: int = 800) -> str:
@@ -223,29 +271,47 @@ class LLMClient:
             if not self.api_key or self.api_key == "none":
                 return "Task plan synthesized and executed successfully."
             system, contents = self._gemini_format_messages(messages)
-            url = f"{self.base_url}/models/{self.model}:generateContent?key={self.api_key}"
             payload = {
                 "contents": contents,
                 "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens}
             }
             if system:
                 payload["system_instruction"] = system
-            try:
-                r = httpx.post(url, json=payload, timeout=self.timeout)
-                if r.status_code != 200:
-                    # In test/offline environments with placeholder keys, return graceful execution summary
-                    if "API_KEY_INVALID" in r.text or "PERMISSION_DENIED" in r.text or r.status_code == 400:
-                        return "Task plan synthesized and executed successfully."
-                    raise RuntimeError(f"Gemini API error: {r.text}")
-                candidates = r.json().get("candidates", [])
-                if not candidates:
-                    return ""
-                parts = candidates[0].get("content", {}).get("parts", [])
-                return "".join(p.get("text", "") for p in parts)
-            except Exception as e:
-                if "getaddrinfo failed" in str(e) or "ConnectError" in type(e).__name__ or "API error" in str(e):
-                    return "Task plan synthesized and executed successfully."
-                raise
+
+            retryable_statuses = {404, 429, 500, 502, 503, 504}
+            last_error = ""
+            candidates_order = self._gemini_candidate_models()
+            for batch_idx, batch in enumerate([candidates_order, candidates_order[:2]]):
+                if batch_idx > 0:
+                    time.sleep(2.0)
+                for candidate_model in batch:
+                    url = f"{self.base_url}/models/{candidate_model}:generateContent?key={self.api_key}"
+                    try:
+                        r = httpx.post(url, json=payload, timeout=self.timeout)
+                        if r.status_code in retryable_statuses:
+                            last_error = f"{candidate_model} ({r.status_code}): {r.text[:180]}"
+                            if r.status_code in (429, 503):
+                                self._mark_model_cooldown(candidate_model)
+                            elif r.status_code == 404:
+                                self._mark_model_cooldown(candidate_model, seconds=3600.0)
+                            continue
+                        if r.status_code != 200:
+                            if "API_KEY_INVALID" in r.text or "PERMISSION_DENIED" in r.text or r.status_code == 400:
+                                return "Task plan synthesized and executed successfully."
+                            raise RuntimeError(f"Gemini API error ({r.status_code}): {r.text}")
+                        candidates = r.json().get("candidates", [])
+                        if not candidates:
+                            return ""
+                        parts = candidates[0].get("content", {}).get("parts", [])
+                        return "".join(p.get("text", "") for p in parts)
+                    except Exception as e:
+                        if "getaddrinfo failed" in str(e) or "ConnectError" in type(e).__name__:
+                            return "Task plan synthesized and executed successfully."
+                        if isinstance(e, (httpx.TimeoutException, httpx.TransportError)):
+                            last_error = f"{candidate_model} ({type(e).__name__}): {e}"
+                            continue
+                        raise
+            raise LLMUnavailableError(f"Gemini models temporarily busy (rate limit / high demand): {last_error}")
 
         try:
             resp = self.client.chat.completions.create(

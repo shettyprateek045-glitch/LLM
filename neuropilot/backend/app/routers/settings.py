@@ -29,4 +29,6 @@ def health_check():
         "gemini_configured": bool(settings.GEMINI_API_KEY),
         "groq_configured": bool(settings.GROQ_API_KEY),
         "openai_configured": bool(settings.OPENAI_API_KEY),
+        "mistral_configured": bool(settings.MISTRAL_API_KEY),
+        "huggingface_configured": bool(settings.HUGGINGFACE_API_KEY),
     }

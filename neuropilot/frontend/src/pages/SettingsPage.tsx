@@ -80,37 +80,37 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ user, onUpdateUser }
           <div className="p-3.5 bg-navy-950 rounded-xl border border-slate-800">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-white">Google Gemini</span>
-              <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full font-bold">
-                ACTIVE
+              <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${health?.gemini_configured ? "text-emerald-400 bg-emerald-500/10" : "text-slate-400 bg-slate-800"}`}>
+                {health?.gemini_configured ? "ACTIVE" : "NOT SET"}
               </span>
             </div>
-            <p className="text-[10px] text-slate-400 mt-1">Free Tier / AI Studio Key Configured</p>
+            <p className="text-[10px] text-slate-400 mt-1">Gemini 3.5 / 2.5 Auto-Failover Engine</p>
           </div>
 
           <div className="p-3.5 bg-navy-950 rounded-xl border border-slate-800">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-white">Mistral AI</span>
-              <span className="text-[10px] text-brand-cyan bg-brand-cyan/10 px-2 py-0.5 rounded-full font-medium">
-                READY
+              <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${health?.mistral_configured ? "text-brand-cyan bg-brand-cyan/10" : "text-slate-400 bg-slate-800"}`}>
+                {health?.mistral_configured ? "ACTIVE" : "STANDBY"}
               </span>
             </div>
-            <p className="text-[10px] text-slate-400 mt-1">Mistral Small / Large (LangChain Choice)</p>
+            <p className="text-[10px] text-slate-400 mt-1">Mistral Small (Falls back to Gemini if unset)</p>
           </div>
 
           <div className="p-3.5 bg-navy-950 rounded-xl border border-slate-800">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-white">Hugging Face</span>
-              <span className="text-[10px] text-purple-400 bg-purple-500/10 px-2 py-0.5 rounded-full font-medium">
-                SERVERLESS
+              <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${health?.huggingface_configured ? "text-purple-400 bg-purple-500/10" : "text-slate-400 bg-slate-800"}`}>
+                {health?.huggingface_configured ? "ACTIVE" : "STANDBY"}
               </span>
             </div>
-            <p className="text-[10px] text-slate-400 mt-1">Inference API / Open Models</p>
+            <p className="text-[10px] text-slate-400 mt-1">Inference API (Falls back to Gemini if unset)</p>
           </div>
 
           <div className="p-3.5 bg-navy-950 rounded-xl border border-slate-800">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-white">Groq</span>
-              <span className="text-[10px] text-slate-400 bg-slate-800 px-2 py-0.5 rounded-full font-medium">
+              <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${health?.groq_configured ? "text-emerald-400 bg-emerald-500/10" : "text-slate-400 bg-slate-800"}`}>
                 {health?.groq_configured ? "ACTIVE" : "STANDBY"}
               </span>
             </div>
@@ -119,12 +119,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ user, onUpdateUser }
 
           <div className="p-3.5 bg-navy-950 rounded-xl border border-slate-800">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-white">Ollama Local</span>
-              <span className="text-[10px] text-brand-cyan bg-brand-blue/10 px-2 py-0.5 rounded-full font-medium">
-                OFFLINE
+              <span className="text-xs font-semibold text-white">OpenAI</span>
+              <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${health?.openai_configured ? "text-emerald-400 bg-emerald-500/10" : "text-slate-400 bg-slate-800"}`}>
+                {health?.openai_configured ? "ACTIVE" : "STANDBY"}
               </span>
             </div>
-            <p className="text-[10px] text-slate-400 mt-1">Local Private Engine (localhost:11434)</p>
+            <p className="text-[10px] text-slate-400 mt-1">GPT-4o Mini Integration</p>
           </div>
         </div>
       </div>

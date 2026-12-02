@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     
     # Default Routing
     DEFAULT_PROVIDER: str = "gemini"
-    DEFAULT_MODEL: str = "gemini-3.5-flash"
+    DEFAULT_MODEL: str = "gemini-3.5-flash-lite"
     
     # Uploads & Storage
     MAX_UPLOAD_MB: int = 25
@@ -55,6 +55,14 @@ class Settings(BaseSettings):
             "context_window": 1000000,
             "price_per_1k_in": 0.015,
             "price_per_1k_out": 0.060,
+        },
+        "gemini-3.1-flash-lite": {
+            "provider": "gemini",
+            "label": "Gemini 3.1 Flash Lite (Fallback)",
+            "capabilities": ["chat", "tools", "vision"],
+            "context_window": 1000000,
+            "price_per_1k_in": 0.008,
+            "price_per_1k_out": 0.030,
         },
         "llama-3.3-70b-versatile": {
             "provider": "groq",

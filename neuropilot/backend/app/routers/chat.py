@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import datetime
 import json
 import time
 from typing import Optional, List
@@ -120,6 +121,15 @@ def send_chat_message(
     # 4. Context assembly (Branching tree resolution)
     context_msgs = []
     parent_id = req.parent_id
+    if session and parent_id is None:
+        latest_msg = (
+            db.query(Message)
+            .filter(Message.session_id == session.id, Message.user_id == current_user.id)
+            .order_by(Message.id.desc())
+            .first()
+        )
+        if latest_msg:
+            parent_id = latest_msg.id
 
     # Add system persona
     persona_key = req.persona or (session.persona.lower() if session and session.persona else "default")

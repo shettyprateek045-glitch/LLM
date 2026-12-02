@@ -1,0 +1,10 @@
+{
+  "name": "neuropilot-workspace",
+  "private": true,
+  "version": "2.0.0",
+  "scripts": {
+    "dev": "npm --prefix neuropilot/frontend run dev",
+    "build": "npm --prefix neuropilot/frontend ci && npm --prefix neuropilot/frontend run build && node -e \"const fs=require('fs'); fs.rmSync('dist',{recursive:true,force:true}); fs.cpSync('neuropilot/frontend/dist','dist',{recursive:true});\"",
+    "preview": "npm --prefix neuropilot/frontend run preview"
+  }
+}

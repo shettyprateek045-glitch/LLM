@@ -6,6 +6,8 @@ export const TasksPage: React.FC = () => {
   const [templates, setTemplates] = useState<any[]>([]);
   const [tasks, setTasks] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [submittingId, setSubmittingId] = useState<string | null>(null);
 
   useEffect(() => {
     loadData();
@@ -20,14 +22,16 @@ export const TasksPage: React.FC = () => {
       ]);
       setTemplates(tList || []);
       setTasks(qList || []);
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      setError(e.message || "Failed to load task queue.");
     } finally {
       setLoading(false);
     }
   };
 
   const handlePropose = async (tmpl: any) => {
+    setError("");
+    setSubmittingId(tmpl.template_name);
     try {
       await apiFetch("/tasks/propose", {
         method: "POST",
@@ -38,20 +42,26 @@ export const TasksPage: React.FC = () => {
         }),
       });
       loadData();
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      setError(e.message || "Failed to propose task.");
+    } finally {
+      setSubmittingId(null);
     }
   };
 
   const handleDecision = async (taskId: string, action: "approve" | "reject") => {
+    setError("");
+    setSubmittingId(taskId);
     try {
       await apiFetch(`/tasks/${taskId}/decision`, {
         method: "POST",
         body: JSON.stringify({ action }),
       });
       loadData();
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      setError(e.message || "Failed to process task decision.");
+    } finally {
+      setSubmittingId(null);
     }
   };
 
@@ -71,6 +81,12 @@ export const TasksPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {error && (
+        <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-400 text-xs flex items-center gap-2">
+          <AlertTriangle size={14} className="shrink-0" /> {error}
+        </div>
+      )}
 
       {/* Available Task Templates */}
       <div>

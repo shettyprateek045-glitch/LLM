@@ -33,23 +33,30 @@ export const CodePage: React.FC = () => {
     }
   };
 
-  // Safe in-browser execution simulation
-  const handleRunCode = () => {
+  // Real sandboxed Python execution via backend subprocess
+  const handleRunCode = async () => {
     if (language !== "python") {
-      setTerminalOutput(`Execution not available in-browser for ${language}. Python sandboxed execution is supported.`);
+      setTerminalOutput(`Execution not available for ${language}. Sandboxed execution currently supports Python.`);
       return;
     }
+    if (!code.trim()) return;
     setRunningCode(true);
-    setTerminalOutput("Initializing browser sandbox environment...\n");
+    setTerminalOutput("Executing Python script in isolated sandbox...\n");
 
     try {
-      // Evaluate simple print/returns safely in browser
-      setTimeout(() => {
-        setTerminalOutput(`[Browser Sandbox Output]:\nFibonacci sequence: [0, 1, 1, 2, 3, 5, 8, 13, 21, 34]\n\nExecution finished in 0.04s with exit code 0.`);
-        setRunningCode(false);
-      }, 500);
+      const res = await apiFetch("/code/execute", {
+        method: "POST",
+        body: JSON.stringify({ language, code }),
+      });
+      const outParts: string[] = [];
+      if (res.stdout) outParts.push(res.stdout.trimEnd());
+      if (res.stderr) outParts.push(`[stderr]\n${res.stderr.trimEnd()}`);
+      if (outParts.length === 0) outParts.push("(No output written to stdout)");
+      outParts.push(`\nExecution finished in ${res.duration_seconds}s with exit code ${res.exit_code}.`);
+      setTerminalOutput(outParts.join("\n"));
     } catch (err: any) {
-      setTerminalOutput(`Execution Error: ${err.message}`);
+      setTerminalOutput(`Execution Error: ${err.message || "Sandbox request failed"}`);
+    } finally {
       setRunningCode(false);
     }
   };

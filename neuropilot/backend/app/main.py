@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -11,6 +13,7 @@ from slowapi.util import get_remote_address
 
 from .config import settings
 from .database import Base, engine
+from .ai.llm import LLMUnavailableError
 from .routers import (
     agents,
     analytics,
@@ -40,7 +43,13 @@ app = FastAPI(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
+
+@app.exception_handler(LLMUnavailableError)
+async def llm_unavailable_handler(request: Request, exc: LLMUnavailableError):
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
 # CORS Middleware setup
+extra_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -50,11 +59,16 @@ app.add_middleware(
         "http://127.0.0.1:8000",
         "http://localhost:8501",
         "http://127.0.0.1:8501",
+        "https://llm-riibtthl.onslate.in",
+        *extra_origins,
     ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# GZip compression middleware for high throughput and reduced latency
+app.add_middleware(GZipMiddleware, minimum_size=500)
 
 # Mount API Routers under /api
 api_prefix = "/api"

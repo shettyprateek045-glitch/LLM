@@ -14,6 +14,7 @@ export const LearningPage: React.FC = () => {
   const [userAnswers, setUserAnswers] = useState<Record<number, number>>({});
   const [quizResult, setQuizResult] = useState<any | null>(null);
   const [learningStats, setLearningStats] = useState<any | null>(null);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     loadProgress();
@@ -23,7 +24,7 @@ export const LearningPage: React.FC = () => {
     try {
       const data = await apiFetch("/learning/progress");
       setLearningStats(data);
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
     }
   };
@@ -31,14 +32,15 @@ export const LearningPage: React.FC = () => {
   const handleExplain = async () => {
     if (!topic.trim()) return;
     setExplaining(true);
+    setError("");
     try {
       const data = await apiFetch("/learning/explain", {
         method: "POST",
         body: JSON.stringify({ topic, level }),
       });
       setExplanation(data.explanation);
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      setError(e.message || "Failed to generate concept explanation.");
     } finally {
       setExplaining(false);
     }
@@ -47,6 +49,7 @@ export const LearningPage: React.FC = () => {
   const handleGenerateQuiz = async () => {
     if (!topic.trim()) return;
     setGeneratingQuiz(true);
+    setError("");
     setQuizResult(null);
     setUserAnswers({});
     try {
@@ -55,14 +58,15 @@ export const LearningPage: React.FC = () => {
         body: JSON.stringify({ topic, num_questions: 4, difficulty: level }),
       });
       setQuizQuestions(data.questions || []);
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      setError(e.message || "Failed to generate quiz.");
     } finally {
       setGeneratingQuiz(false);
     }
   };
 
   const handleSubmitQuiz = async () => {
+    setError("");
     try {
       const data = await apiFetch("/learning/submit-quiz", {
         method: "POST",
@@ -75,8 +79,8 @@ export const LearningPage: React.FC = () => {
       });
       setQuizResult(data);
       loadProgress();
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      setError(e.message || "Failed to submit quiz.");
     }
   };
 
@@ -131,7 +135,35 @@ export const LearningPage: React.FC = () => {
             <Sparkles size={14} /> {generatingQuiz ? "Generating Quiz..." : "Generate Practice Quiz"}
           </button>
         </div>
+
+        {error && (
+          <div className="mt-4 p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-400 text-xs flex items-center gap-2">
+            <AlertCircle size={14} className="shrink-0" /> {error}
+          </div>
+        )}
       </div>
+
+      {/* Mastery Progress Banner */}
+      {learningStats && learningStats.total_quizzes_taken > 0 && (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="p-4 bg-navy-900 border border-slate-800 rounded-xl">
+            <span className="text-[11px] text-slate-400">Quizzes Completed</span>
+            <div className="text-xl font-bold text-white mt-0.5">{learningStats.total_quizzes_taken}</div>
+          </div>
+          <div className="p-4 bg-navy-900 border border-slate-800 rounded-xl">
+            <span className="text-[11px] text-slate-400">Average Mastery Score</span>
+            <div className="text-xl font-bold text-emerald-400 mt-0.5">{learningStats.average_score_percentage}%</div>
+          </div>
+          <div className="p-4 bg-navy-900 border border-slate-800 rounded-xl">
+            <span className="text-[11px] text-slate-400">Focus Areas</span>
+            <div className="text-xs text-slate-200 mt-1 truncate">
+              {learningStats.weak_areas_identified?.length > 0
+                ? learningStats.weak_areas_identified.slice(0, 2).join(", ")
+                : "No weak areas flagged"}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Explanation Output */}
       {explanation && (
@@ -217,6 +249,33 @@ export const LearningPage: React.FC = () => {
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+
+          {/* Answer Breakdown */}
+          {quizResult.answers_log && quizResult.answers_log.length > 0 && (
+            <div className="space-y-2">
+              <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider">Question-by-Question Review</h4>
+              {quizResult.answers_log.map((item: any, idx: number) => (
+                <div
+                  key={idx}
+                  className={`p-3 rounded-xl border text-xs ${
+                    item.is_correct
+                      ? "bg-emerald-500/5 border-emerald-500/30"
+                      : "bg-rose-500/5 border-rose-500/30"
+                  }`}
+                >
+                  <div className="flex items-center justify-between font-semibold text-white">
+                    <span>{idx + 1}. {item.question}</span>
+                    <span className={item.is_correct ? "text-emerald-400" : "text-rose-400"}>
+                      {item.is_correct ? "Correct" : "Incorrect"}
+                    </span>
+                  </div>
+                  {item.explanation && (
+                    <p className="text-[11px] text-slate-300 mt-1">{item.explanation}</p>
+                  )}
+                </div>
+              ))}
             </div>
           )}
         </div>

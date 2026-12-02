@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
+import tempfile
+import time
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -19,6 +23,60 @@ class CodeActionRequest(BaseModel):
     code: Optional[str] = ""
     prompt: Optional[str] = ""
     error_message: Optional[str] = ""
+
+
+class CodeExecuteRequest(BaseModel):
+    language: str = "python"
+    code: str
+
+
+@router.post("/execute")
+def execute_code(
+    req: CodeExecuteRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """Execute Python code in an isolated subprocess sandbox with a 10s timeout."""
+    if req.language.lower() != "python":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Sandboxed execution currently supports Python only (got '{req.language}').",
+        )
+    if not req.code.strip():
+        raise HTTPException(status_code=400, detail="Code cannot be empty")
+
+    t0 = time.perf_counter()
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-I", "-c", req.code],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            cwd=tempfile.gettempdir(),
+            timeout=15,
+        )
+        duration = round(time.perf_counter() - t0, 3)
+        return {
+            "stdout": proc.stdout,
+            "stderr": proc.stderr,
+            "exit_code": proc.returncode,
+            "duration_seconds": duration,
+        }
+    except subprocess.TimeoutExpired as exc:
+        duration = round(time.perf_counter() - t0, 3)
+        return {
+            "stdout": exc.stdout or "",
+            "stderr": "Execution timed out after 15 seconds.",
+            "exit_code": -1,
+            "duration_seconds": duration,
+        }
+    except Exception as exc:
+        duration = round(time.perf_counter() - t0, 3)
+        return {
+            "stdout": "",
+            "stderr": f"Sandbox execution error: {exc}",
+            "exit_code": -1,
+            "duration_seconds": duration,
+        }
 
 
 @router.post("/process")

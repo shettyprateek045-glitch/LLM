@@ -36,16 +36,16 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className="h-16 bg-navy-900 border-b border-slate-800 px-6 flex items-center justify-between z-20">
-      <div className="flex items-center gap-3">
-        <h1 className="text-lg font-semibold text-white tracking-wide">{title}</h1>
+      <div className="flex items-center gap-3 min-w-0">
+        <h1 className="text-base md:text-lg font-semibold text-white tracking-wide truncate">{title}</h1>
         {isTemporary && (
-          <span className="px-2 py-0.5 text-[11px] font-medium bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded-full flex items-center gap-1">
-            <Shield size={12} /> Temporary Mode (Unsaved)
+          <span className="px-2 py-0.5 text-[11px] font-medium bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded-full flex items-center gap-1 shrink-0">
+            <Shield size={12} /> Temporary Mode
           </span>
         )}
       </div>
 
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2 shrink-0">
         {/* Persona Selector Dropdown */}
         {setSelectedPersona && (
           <div className="flex items-center gap-1.5 bg-navy-800/80 border border-slate-700/60 rounded-lg px-2.5 py-1.5 shadow-sm">

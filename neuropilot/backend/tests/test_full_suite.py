@@ -162,3 +162,109 @@ def test_learning_quiz_and_progress(auth_headers):
     res_prog = client.get("/api/learning/progress", headers=auth_headers)
     assert res_prog.status_code == 200
     assert res_prog.json()["total_quizzes_taken"] >= 1
+
+
+def test_code_execute_sandbox(auth_headers):
+    res = client.post(
+        "/api/code/execute",
+        json={"language": "python", "code": "print(sum(range(1, 6)))"},
+        headers=auth_headers,
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["exit_code"] == 0, f"Code sandbox failed: {data}"
+    assert data["stdout"].strip() == "15"
+
+
+def test_gemini_503_failover_stream_and_complete(monkeypatch):
+    from app.ai.llm import LLMClient, _MODEL_COOLDOWN_UNTIL
+    import httpx
+
+    _MODEL_COOLDOWN_UNTIL.clear()
+    llm = LLMClient(model="gemini-3.5-flash", provider="gemini")
+    llm.api_key = "fake-test-key"
+
+    calls = []
+
+    class FakeStreamResp:
+        def __init__(self, status_code, lines=None, body=b""):
+            self.status_code = status_code
+            self._lines = lines or []
+            self._body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return self._body
+
+        def iter_lines(self):
+            return iter(self._lines)
+
+    def fake_stream(method, url, json=None, timeout=None):
+        calls.append(url)
+        if "gemini-3.5-flash:" in url:
+            return FakeStreamResp(503, body=b'{"error":{"code":503,"message":"High demand"}}')
+        return FakeStreamResp(
+            200,
+            lines=['data: {"candidates":[{"content":{"parts":[{"text":"Failover OK"}]}}]}'],
+        )
+
+    class FakePostResp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = str(payload)
+
+        def json(self):
+            return self._payload
+
+    def fake_post(url, json=None, timeout=None):
+        calls.append(url)
+        if "gemini-3.5-flash:" in url:
+            return FakePostResp(503, {"error": {"code": 503}})
+        return FakePostResp(200, {"candidates": [{"content": {"parts": [{"text": "Complete Failover OK"}]}}]})
+
+    monkeypatch.setattr(httpx, "stream", fake_stream)
+    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr("time.sleep", lambda *_a, **_k: None)
+
+    chunks = [val for kind, val in llm.stream([{"role": "user", "content": "hi"}]) if kind == "text"]
+    assert "".join(chunks) == "Failover OK"
+    assert llm.complete([{"role": "user", "content": "hi"}]) == "Complete Failover OK"
+    assert any("gemini-3.5-flash-lite:" in u for u in calls)
+
+
+def test_knowledge_compare_schema_and_endpoint(auth_headers, monkeypatch):
+    from app.ai.llm import LLMClient
+
+    monkeypatch.setattr(LLMClient, "complete", lambda self, *a, **k: "# Comparison Report\nBoth docs match.")
+
+    r1 = client.post(
+        "/api/knowledge/upload",
+        files={"file": ("a.txt", b"Alpha content about hybrid retrieval.", "text/plain")},
+        data={"folder": "Test"},
+        headers=auth_headers,
+    )
+    r2 = client.post(
+        "/api/knowledge/upload",
+        files={"file": ("b.txt", b"Beta content about privacy shield.", "text/plain")},
+        data={"folder": "Test"},
+        headers=auth_headers,
+    )
+    assert r1.status_code == 200 and r2.status_code == 200
+    d1, d2 = r1.json()["id"], r2.json()["id"]
+
+    cmp = client.post(
+        "/api/knowledge/compare",
+        json={"doc_id_1": d1, "doc_id_2": d2, "focus_topic": "architecture"},
+        headers=auth_headers,
+    )
+    assert cmp.status_code == 200, cmp.text
+    assert "Comparison Report" in cmp.json()["report_markdown"]
+
+    client.delete(f"/api/knowledge/documents/{d1}", headers=auth_headers)
+    client.delete(f"/api/knowledge/documents/{d2}", headers=auth_headers)

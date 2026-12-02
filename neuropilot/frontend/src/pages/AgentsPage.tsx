@@ -1,12 +1,13 @@
 import React, { useState } from "react";
 import { Bot, Play, CheckCircle2, Clock, Terminal, ShieldCheck, ArrowRight, Layers } from "lucide-react";
-import { getToken } from "../lib/api";
+import { API_BASE, getToken } from "../lib/api";
 
 export const AgentsPage: React.FC = () => {
   const [task, setTask] = useState("");
   const [running, setRunning] = useState(false);
   const [events, setEvents] = useState<any[]>([]);
   const [finalAnswer, setFinalAnswer] = useState<string | null>(null);
+  const [error, setError] = useState("");
 
   const handleRunAgents = async () => {
     if (!task.trim()) return;
@@ -14,49 +15,63 @@ export const AgentsPage: React.FC = () => {
     setRunning(true);
     setEvents([]);
     setFinalAnswer(null);
+    setError("");
 
-    const token = getToken();
-    const response = await fetch("http://localhost:8000/api/agents/run", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({ task }),
-    });
+    try {
+      const token = getToken();
+      const response = await fetch(`${API_BASE}/agents/run`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ task }),
+      });
 
-    const reader = response.body?.getReader();
-    if (!reader) {
-      setRunning(false);
-      return;
-    }
+      if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(errText || `Request failed (${response.status})`);
+      }
 
-    const decoder = new TextDecoder();
-    let buffer = "";
+      const reader = response.body?.getReader();
+      if (!reader) {
+        throw new Error("Streaming response unavailable.");
+      }
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
+      const decoder = new TextDecoder();
+      let buffer = "";
 
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n\n");
-      buffer = lines.pop() || "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
 
-      for (const line of lines) {
-        if (line.trim().startsWith("data:")) {
-          try {
-            const data = JSON.parse(line.trim().slice(5));
-            setEvents((prev) => [...prev, data]);
-            if (data.type === "final") {
-              setFinalAnswer(data.final_answer);
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n\n");
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          if (line.trim().startsWith("data:")) {
+            try {
+              const data = JSON.parse(line.trim().slice(5));
+              if (data.type === "error") {
+                setError(data.error || "Multi-agent execution failed.");
+              } else {
+                setEvents((prev) => [...prev, data]);
+                if (data.type === "final") {
+                  setFinalAnswer(data.final_answer);
+                }
+              }
+            } catch (e) {
+              console.error(e);
             }
-          } catch (e) {
-            console.error(e);
           }
         }
       }
+    } catch (err: any) {
+      setError(err.message || "Failed to orchestrate agents.");
+    } finally {
+      setRunning(false);
     }
-    setRunning(false);
   };
 
   return (
@@ -93,6 +108,12 @@ export const AgentsPage: React.FC = () => {
             <Play size={14} /> {running ? "Orchestrating Agents..." : "Run Agents"}
           </button>
         </div>
+
+        {error && (
+          <div className="mt-4 p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-400 text-xs">
+            ⚠️ {error}
+          </div>
+        )}
       </div>
 
       {/* Execution Timeline */}

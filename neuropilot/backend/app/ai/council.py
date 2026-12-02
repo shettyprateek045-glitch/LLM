@@ -27,7 +27,13 @@ Format clearly with markdown headers:
 
 class ModelCouncil:
     def __init__(self, models: List[str] | None = None) -> None:
-        self.models = models or ["gemini-3.5-flash-lite", "llama-3.3-70b-versatile", "gpt-4o-mini"]
+        if models:
+            self.models = models
+        else:
+            selected = ["gemini-3.5-flash-lite"]
+            selected.append("llama-3.3-70b-versatile" if settings.GROQ_API_KEY else "gemini-3.5-flash")
+            selected.append("gpt-4o-mini" if settings.OPENAI_API_KEY else "gemini-3.1-flash-lite")
+            self.models = selected
 
     def deliberate(self, prompt: str) -> Dict[str, Any]:
         """Query multiple models concurrently, handle failures gracefully, and synthesize consensus."""

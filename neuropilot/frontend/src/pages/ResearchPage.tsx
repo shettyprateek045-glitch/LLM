@@ -18,6 +18,7 @@ export const ResearchPage: React.FC = () => {
   const [extracting, setExtracting] = useState(false);
   const [extractedResult, setExtractedResult] = useState<any | null>(null);
   const [copied, setCopied] = useState(false);
+  const [error, setError] = useState("");
 
   const sampleTexts: Record<string, string> = {
     movie: "Inception is a 2010 science fiction action film written and directed by Christopher Nolan. Produced by Emma Thomas and starring Leonardo DiCaprio, Joseph Gordon-Levitt, and Elliot Page, the film grossed over $839 million worldwide and holds an 8.8 rating on IMDb. It explores subconscious dream infiltration, architecture, corporate espionage, and psychological grief.",
@@ -29,6 +30,7 @@ export const ResearchPage: React.FC = () => {
   const handleCreatePlan = async () => {
     if (!topic.trim()) return;
     setPlanning(true);
+    setError("");
     setReport(null);
     try {
       const data = await apiFetch("/research/plan", {
@@ -36,8 +38,8 @@ export const ResearchPage: React.FC = () => {
         body: JSON.stringify({ query: topic }),
       });
       setSubQuestions(data.sub_questions || []);
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      setError(e.message || "Failed to formulate research plan.");
     } finally {
       setPlanning(false);
     }
@@ -46,6 +48,7 @@ export const ResearchPage: React.FC = () => {
   const handleGenerateReport = async () => {
     if (!topic || subQuestions.length === 0) return;
     setGenerating(true);
+    setError("");
     try {
       const data = await apiFetch("/research/generate-report", {
         method: "POST",
@@ -56,8 +59,8 @@ export const ResearchPage: React.FC = () => {
         }),
       });
       setReport(data.report_markdown);
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      setError(e.message || "Failed to generate research report.");
     } finally {
       setGenerating(false);
     }
@@ -66,6 +69,7 @@ export const ResearchPage: React.FC = () => {
   const handleExtractSchema = async () => {
     if (!extractorText.trim()) return;
     setExtracting(true);
+    setError("");
     setExtractedResult(null);
     try {
       const data = await apiFetch("/research/extract-schema", {
@@ -76,8 +80,8 @@ export const ResearchPage: React.FC = () => {
         }),
       });
       setExtractedResult(data);
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      setError(e.message || "Failed to extract structured schema.");
     } finally {
       setExtracting(false);
     }
@@ -125,6 +129,12 @@ export const ResearchPage: React.FC = () => {
           <Database size={15} /> Structured Schema Extractor (CineSage & Enterprise)
         </button>
       </div>
+
+      {error && (
+        <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-400 text-xs">
+          ⚠️ {error}
+        </div>
+      )}
 
       {activeTab === "research" ? (
         <>

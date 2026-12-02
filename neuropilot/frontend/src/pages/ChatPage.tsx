@@ -24,8 +24,9 @@ import {
   Download,
   Share2,
   ExternalLink,
+  Scale,
 } from "lucide-react";
-import { apiFetch, streamChat } from "../lib/api";
+import { API_BASE, apiFetch, clearApiCache, streamChat } from "../lib/api";
 import { InteractiveChart } from "../components/InteractiveChart";
 
 const VOICE_LANGUAGES = [
@@ -46,12 +47,22 @@ interface ChatPageProps {
   selectedPersona?: string;
   isTemporary: boolean;
   user: any;
+  externalSessionId?: string | null;
+  onSessionChange?: (id: string | null) => void;
 }
 
-export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPersona = "default", isTemporary, user }) => {
+export const ChatPage: React.FC<ChatPageProps> = ({
+  selectedModel,
+  selectedPersona = "default",
+  isTemporary,
+  user,
+  externalSessionId,
+  onSessionChange,
+}) => {
   const [messages, setMessages] = useState<any[]>([]);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
+  const [councilLoading, setCouncilLoading] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<any[]>([]);
   const [imageAttachment, setImageAttachment] = useState<{ base64: string; mime: string } | null>(null);
@@ -74,11 +85,17 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
     loadSessions();
   }, [user]);
 
+  useEffect(() => {
+    if (externalSessionId && externalSessionId !== sessionId) {
+      selectSession(externalSessionId);
+    }
+  }, [externalSessionId]);
+
   const loadSessions = async () => {
     try {
-      const data = await apiFetch("/chat/sessions");
+      const data = await apiFetch("/chat/sessions", { noCache: true });
       setSessions(data || []);
-      if (data && data.length > 0 && !sessionId) {
+      if (data && data.length > 0 && !sessionId && !externalSessionId) {
         selectSession(data[0].id);
       }
     } catch {
@@ -88,8 +105,9 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
 
   const selectSession = async (id: string) => {
     setSessionId(id);
+    onSessionChange?.(id);
     try {
-      const data = await apiFetch(`/chat/sessions/${id}`);
+      const data = await apiFetch(`/chat/sessions/${id}`, { noCache: true });
       setMessages(data.messages || []);
     } catch (e) {
       console.error(e);
@@ -103,6 +121,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
         body: JSON.stringify({ title: "New Workspace Chat" }),
       });
       setSessionId(data.id);
+      onSessionChange?.(data.id);
       setMessages([]);
       loadSessions();
     } catch (e) {
@@ -123,8 +142,14 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
     setImageAttachment(null);
 
     // Optimistic user message
+    const tempUserId = Date.now();
+    const tempAsstId = Date.now() + 1;
+    const lastPersistedMsg = [...messages]
+      .reverse()
+      .find((m) => typeof m.id === "number" && m.id < 1_000_000_000 && !m.meta?.streaming);
+
     const tempUserMsg = {
-      id: Date.now(),
+      id: tempUserId,
       role: "user",
       content: text,
       image: imgData,
@@ -132,7 +157,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
     };
 
     const tempAsstMsg = {
-      id: Date.now() + 1,
+      id: tempAsstId,
       role: "assistant",
       content: "",
       meta: { streaming: true },
@@ -145,9 +170,12 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
 
     try {
       let accumulatedAnswer = "";
+      let activeUserMsgId = tempUserId;
+      let activeAsstMsgId = tempAsstId;
       await streamChat(
         {
           session_id: sessionId,
+          parent_id: lastPersistedMsg ? lastPersistedMsg.id : undefined,
           message: text,
           model: selectedModel,
           persona: selectedPersona,
@@ -163,34 +191,54 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
         },
         (event) => {
           if (event.type === "init") {
-            if (event.session_id && !sessionId) setSessionId(event.session_id);
+            if (event.session_id && !sessionId) {
+              setSessionId(event.session_id);
+              onSessionChange?.(event.session_id);
+            }
+            if (event.user_message_id) {
+              activeUserMsgId = event.user_message_id;
+            }
             setMessages((prev) =>
-              prev.map((m) =>
-                m.id === tempAsstMsg.id
-                  ? { ...m, meta: { ...m.meta, router: event.router, sources: event.sources, pii_hidden: event.pii_count } }
-                  : m
-              )
+              prev.map((m) => {
+                if (m.id === tempUserId && event.user_message_id) {
+                  return { ...m, id: event.user_message_id };
+                }
+                if (m.id === activeAsstMsgId) {
+                  return {
+                    ...m,
+                    meta: {
+                      ...m.meta,
+                      router: event.router,
+                      sources: event.sources,
+                      pii_hidden: event.pii_count,
+                    },
+                  };
+                }
+                return m;
+              })
             );
           } else if (event.type === "chunk") {
             accumulatedAnswer += event.content;
             setMessages((prev) =>
-              prev.map((m) => (m.id === tempAsstMsg.id ? { ...m, content: accumulatedAnswer } : m))
+              prev.map((m) => (m.id === activeAsstMsgId ? { ...m, content: accumulatedAnswer } : m))
             );
           } else if (event.type === "error") {
             setMessages((prev) =>
               prev.map((m) =>
-                m.id === tempAsstMsg.id
+                m.id === activeAsstMsgId
                   ? { ...m, content: `⚠️ ${event.error || "Inference error"}`, meta: { streaming: false } }
                   : m
               )
             );
             setStreaming(false);
           } else if (event.type === "done") {
+            const finalId = event.assistant_message_id || activeAsstMsgId;
             setMessages((prev) =>
               prev.map((m) =>
-                m.id === tempAsstMsg.id
+                m.id === activeAsstMsgId
                   ? {
                       ...m,
+                      id: finalId,
                       content: event.full_answer,
                       meta: {
                         ...m.meta,
@@ -203,6 +251,8 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
                   : m
               )
             );
+            activeAsstMsgId = finalId;
+            clearApiCache();
             loadSessions();
             if (autoReadout && event.full_answer) {
               playTTS(event.full_answer);
@@ -215,7 +265,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
       if (err.name !== "AbortError") {
         setMessages((prev) =>
           prev.map((m) =>
-            m.id === tempAsstMsg.id
+            m.id === tempAsstId
               ? { ...m, content: `⚠️ Error: ${err.message}`, meta: { streaming: false } }
               : m
           )
@@ -224,6 +274,49 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
     } finally {
       setStreaming(false);
       abortControllerRef.current = null;
+    }
+  };
+
+  const handleAskCouncil = async () => {
+    const text = input.trim();
+    if (!text || streaming || councilLoading) return;
+    setInput("");
+    setCouncilLoading(true);
+
+    const userMsg = { id: Date.now(), role: "user", content: `[Model Council Query] ${text}`, meta: {} };
+    const pendingId = Date.now() + 1;
+    const pendingMsg = {
+      id: pendingId,
+      role: "assistant",
+      content: "Convening Model Council across multiple models and synthesizing consensus...",
+      meta: { streaming: true },
+    };
+    setMessages((prev) => [...prev, userMsg, pendingMsg]);
+
+    try {
+      const res = await apiFetch("/chat/council", {
+        method: "POST",
+        body: JSON.stringify({ message: text }),
+      });
+      const individualBlock = Object.entries(res.individual_responses || {})
+        .map(([model, reply]) => `#### Model: \`${model}\`\n${reply}`)
+        .join("\n\n---\n\n");
+      const formatted = `${res.synthesis || ""}\n\n---\n### Individual Council Responses\n\n${individualBlock}`;
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === pendingId ? { ...m, content: formatted, meta: { streaming: false } } : m
+        )
+      );
+    } catch (err: any) {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === pendingId
+            ? { ...m, content: `⚠️ Model Council Error: ${err.message}`, meta: { streaming: false } }
+            : m
+        )
+      );
+    } finally {
+      setCouncilLoading(false);
     }
   };
 
@@ -254,7 +347,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
       }
       const langConfig = VOICE_LANGUAGES.find((l) => l.code === selectedLanguage);
       const targetLang = langCode || langConfig?.tts || "en";
-      const url = `http://localhost:8000/api/chat/tts?text=${encodeURIComponent(text.slice(0, 500))}&lang=${encodeURIComponent(targetLang)}`;
+      const url = `${API_BASE}/chat/tts?text=${encodeURIComponent(text.slice(0, 500))}&lang=${encodeURIComponent(targetLang)}`;
       const audio = new Audio(url);
       currentAudioRef.current = audio;
       audio.play();
@@ -820,14 +913,25 @@ export const ChatPage: React.FC<ChatPageProps> = ({ selectedModel, selectedPerso
                   <StopCircle size={16} />
                 </button>
               ) : (
-                <button
-                  onClick={() => handleSendMessage()}
-                  disabled={!input.trim() && !imageAttachment}
-                  className="p-2 bg-brand-blue hover:bg-blue-600 disabled:opacity-40 text-white rounded-lg transition-all shadow-sm"
-                  title="Send Message"
-                >
-                  <Send size={16} />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={handleAskCouncil}
+                    disabled={!input.trim() || councilLoading}
+                    className="px-2.5 py-2 bg-purple-600/20 hover:bg-purple-600/40 disabled:opacity-40 text-purple-300 border border-purple-500/40 rounded-lg text-xs font-semibold transition-all flex items-center gap-1"
+                    title="Query Model Council (Multi-Model Consensus)"
+                  >
+                    <Scale size={14} /> {councilLoading ? "Council..." : "Council"}
+                  </button>
+                  <button
+                    onClick={() => handleSendMessage()}
+                    disabled={(!input.trim() && !imageAttachment) || councilLoading}
+                    className="p-2 bg-brand-blue hover:bg-blue-600 disabled:opacity-40 text-white rounded-lg transition-all shadow-sm"
+                    title="Send Message"
+                  >
+                    <Send size={16} />
+                  </button>
+                </>
               )}
             </div>
           </div>

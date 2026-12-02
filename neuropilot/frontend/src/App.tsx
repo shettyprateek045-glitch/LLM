@@ -50,9 +50,21 @@ export function App() {
       capabilities: ["chat", "tools"],
     },
   });
-  const [selectedModel, setSelectedModel] = useState("gemini-3.5-flash");
+  const [selectedModel, setSelectedModel] = useState("gemini-3.5-flash-lite");
   const [selectedPersona, setSelectedPersona] = useState("default");
   const [isTemporary, setIsTemporary] = useState(false);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+
+  // Fast persistent tab views to eliminate remount overhead and latency
+  const [visitedTabs, setVisitedTabs] = useState<Set<string>>(new Set(["dashboard"]));
+
+  useEffect(() => {
+    setVisitedTabs((prev) => {
+      const next = new Set(prev);
+      next.add(currentTab);
+      return next;
+    });
+  }, [currentTab]);
 
   useEffect(() => {
     loadUser();
@@ -125,7 +137,16 @@ export function App() {
       case "dashboard":
         return <DashboardPage setCurrentTab={setCurrentTab} user={user} />;
       case "chat":
-        return <ChatPage selectedModel={selectedModel} selectedPersona={selectedPersona} isTemporary={isTemporary} user={user} />;
+        return (
+          <ChatPage
+            selectedModel={selectedModel}
+            selectedPersona={selectedPersona}
+            isTemporary={isTemporary}
+            user={user}
+            externalSessionId={activeSessionId}
+            onSessionChange={setActiveSessionId}
+          />
+        );
       case "knowledge":
         return <KnowledgePage />;
       case "agents":
@@ -139,7 +160,7 @@ export function App() {
       case "tasks":
         return <TasksPage />;
       case "history":
-        return <HistoryPage setCurrentTab={setCurrentTab} />;
+        return <HistoryPage setCurrentTab={setCurrentTab} onSelectSession={setActiveSessionId} />;
       case "memory":
         return <MemoryPage />;
       case "analytics":
@@ -208,7 +229,75 @@ export function App() {
           setIsTemporary={setIsTemporary}
         />
 
-        <main className="flex-1 flex overflow-hidden">{renderContent()}</main>
+        <main className="flex-1 flex overflow-hidden relative">
+          {visitedTabs.has("dashboard") && (
+            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "dashboard" ? "" : "hidden"}`}>
+              <DashboardPage setCurrentTab={setCurrentTab} user={user} />
+            </div>
+          )}
+          {visitedTabs.has("chat") && (
+            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "chat" ? "" : "hidden"}`}>
+              <ChatPage
+                selectedModel={selectedModel}
+                selectedPersona={selectedPersona}
+                isTemporary={isTemporary}
+                user={user}
+                externalSessionId={activeSessionId}
+                onSessionChange={setActiveSessionId}
+              />
+            </div>
+          )}
+          {visitedTabs.has("knowledge") && (
+            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "knowledge" ? "" : "hidden"}`}>
+              <KnowledgePage />
+            </div>
+          )}
+          {visitedTabs.has("agents") && (
+            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "agents" ? "" : "hidden"}`}>
+              <AgentsPage />
+            </div>
+          )}
+          {visitedTabs.has("research") && (
+            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "research" ? "" : "hidden"}`}>
+              <ResearchPage />
+            </div>
+          )}
+          {visitedTabs.has("code") && (
+            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "code" ? "" : "hidden"}`}>
+              <CodePage />
+            </div>
+          )}
+          {visitedTabs.has("learning") && (
+            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "learning" ? "" : "hidden"}`}>
+              <LearningPage />
+            </div>
+          )}
+          {visitedTabs.has("tasks") && (
+            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "tasks" ? "" : "hidden"}`}>
+              <TasksPage />
+            </div>
+          )}
+          {visitedTabs.has("history") && (
+            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "history" ? "" : "hidden"}`}>
+              <HistoryPage setCurrentTab={setCurrentTab} onSelectSession={setActiveSessionId} />
+            </div>
+          )}
+          {visitedTabs.has("memory") && (
+            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "memory" ? "" : "hidden"}`}>
+              <MemoryPage />
+            </div>
+          )}
+          {visitedTabs.has("analytics") && (
+            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "analytics" ? "" : "hidden"}`}>
+              <AnalyticsPage />
+            </div>
+          )}
+          {visitedTabs.has("settings") && (
+            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "settings" ? "" : "hidden"}`}>
+              <SettingsPage user={user} onUpdateUser={setUser} />
+            </div>
+          )}
+        </main>
       </div>
 
       <AuthModal

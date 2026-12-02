@@ -4,9 +4,10 @@ import { apiFetch } from "../lib/api";
 
 interface HistoryPageProps {
   setCurrentTab: (tab: string) => void;
+  onSelectSession?: (sessionId: string) => void;
 }
 
-export const HistoryPage: React.FC<HistoryPageProps> = ({ setCurrentTab }) => {
+export const HistoryPage: React.FC<HistoryPageProps> = ({ setCurrentTab, onSelectSession }) => {
   const [sessions, setSessions] = useState<any[]>([]);
   const [search, setSearch] = useState("");
 
@@ -82,7 +83,10 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ setCurrentTab }) => {
 
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => setCurrentTab("chat")}
+                  onClick={() => {
+                    onSelectSession?.(s.id);
+                    setCurrentTab("chat");
+                  }}
                   className="px-3 py-1.5 bg-navy-800 hover:bg-slate-800 border border-slate-700 text-slate-200 hover:text-white rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all"
                 >
                   Open Chat <ArrowRight size={12} />

@@ -32,7 +32,10 @@ def run_multi_agent_system(
     graph = MultiAgentGraph(llm=llm)
 
     def event_stream():
-        for event in graph.run_stream(task=req.task.strip(), user_id=current_user.id):
-            yield f"data: {json.dumps(event)}\n\n"
+        try:
+            for event in graph.run_stream(task=req.task.strip(), user_id=current_user.id):
+                yield f"data: {json.dumps(event)}\n\n"
+        except Exception as exc:
+            yield f"data: {json.dumps({'type': 'error', 'error': f'{type(exc).__name__}: {str(exc)[:220]}'})}\n\n"
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
