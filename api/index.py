@@ -3,8 +3,10 @@
 import sys
 from pathlib import Path
 
-BACKEND_DIR = Path(__file__).resolve().parent.parent / "neuropilot" / "backend"
-if str(BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(BACKEND_DIR))
+_ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(_ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(_ROOT_DIR))
 
-from app.main import app  # noqa: E402, F401
+from neuropilot.backend.app.main import app as _neuropilot_app  # noqa: E402
+
+app = _neuropilot_app
