@@ -1,0 +1,7 @@
+[project]
+name = "neuropilot-backend"
+version = "2.0.0"
+requires-python = ">=3.11"
+
+[tool.vercel]
+entrypoint = "app.main:app"

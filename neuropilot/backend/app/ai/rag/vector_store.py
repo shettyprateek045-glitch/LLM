@@ -4,26 +4,31 @@ from __future__ import annotations
 
 import os
 from typing import List, Dict, Any, Optional
-import chromadb
-from chromadb.config import Settings as ChromaSettings
 
 from ...config import settings
 
-_chroma_client: Optional[chromadb.ClientAPI] = None
+_chroma_client: Optional[Any] = None
 
 
-def get_chroma_client() -> chromadb.ClientAPI:
+def get_chroma_client() -> Optional[Any]:
     global _chroma_client
     if _chroma_client is None:
-        _chroma_client = chromadb.PersistentClient(
-            path=settings.CHROMA_DIR,
-            settings=ChromaSettings(allow_reset=True, anonymized_telemetry=False)
-        )
+        try:
+            import chromadb
+            from chromadb.config import Settings as ChromaSettings
+            _chroma_client = chromadb.PersistentClient(
+                path=settings.CHROMA_DIR,
+                settings=ChromaSettings(allow_reset=True, anonymized_telemetry=False)
+            )
+        except Exception:
+            return None
     return _chroma_client
 
 
 def get_user_collection(user_id: int):
     client = get_chroma_client()
+    if client is None:
+        return None
     collection_name = f"user_{user_id}_knowledge"
     return client.get_or_create_collection(
         name=collection_name,
@@ -37,7 +42,7 @@ class VectorStore:
         self.collection = get_user_collection(user_id)
 
     def add_chunks(self, chunks: List[Dict[str, Any]]) -> None:
-        if not chunks:
+        if not chunks or self.collection is None:
             return
         ids = [f"doc_{c['document_id']}_c_{c['chunk_index']}" for c in chunks]
         documents = [c["content"] for c in chunks]
@@ -53,12 +58,16 @@ class VectorStore:
         self.collection.upsert(ids=ids, documents=documents, metadatas=metadatas)
 
     def delete_document(self, document_id: str) -> None:
+        if self.collection is None:
+            return
         try:
             self.collection.delete(where={"document_id": str(document_id)})
         except Exception:
             pass
 
     def search(self, query: str, k: int = 5) -> List[Dict[str, Any]]:
+        if self.collection is None:
+            return []
         try:
             count = self.collection.count()
             if count == 0:

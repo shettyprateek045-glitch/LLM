@@ -7,6 +7,8 @@ from pathlib import Path
 from pydantic_settings import BaseSettings
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
+IS_VERCEL = bool(os.getenv("VERCEL") or os.getenv("VERCEL_ENV"))
+STORAGE_DIR = Path("/tmp/neuropilot") if IS_VERCEL else BASE_DIR
 
 
 class Settings(BaseSettings):
@@ -14,7 +16,7 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     
     # Database
-    DATABASE_URL: str = os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR}/neuropilot.db")
+    DATABASE_URL: str = os.getenv("DATABASE_URL", f"sqlite:///{STORAGE_DIR}/neuropilot.db")
     
     # Security & Auth
     JWT_SECRET: str = os.getenv("JWT_SECRET", "neuropilot-super-secret-key-change-in-production-2026")
@@ -35,8 +37,8 @@ class Settings(BaseSettings):
     
     # Uploads & Storage
     MAX_UPLOAD_MB: int = 25
-    UPLOAD_DIR: str = os.getenv("UPLOAD_DIR", str(BASE_DIR / "uploads"))
-    CHROMA_DIR: str = os.getenv("CHROMA_DIR", str(BASE_DIR / "chroma_data"))
+    UPLOAD_DIR: str = os.getenv("UPLOAD_DIR", str(STORAGE_DIR / "uploads"))
+    CHROMA_DIR: str = os.getenv("CHROMA_DIR", str(STORAGE_DIR / "chroma_data"))
     
     # Model Catalog with Capabilities & Pricing (in INR ₹ per 1k tokens)
     MODELS_CATALOG: dict = {
