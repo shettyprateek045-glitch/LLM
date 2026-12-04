@@ -552,6 +552,46 @@ export const ChatPage: React.FC<ChatPageProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const renderInlineTokens = (line: string) => {
+    const clean = line.replace(/\$([^$\n]{1,30})\$/g, "$1");
+    return clean
+      .split(/(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^)]+\))/g)
+      .map((tok, tIdx) => {
+        if (tok.startsWith("**") && tok.endsWith("**")) {
+          return (
+            <strong key={tIdx} className="font-semibold">
+              {tok.slice(2, -2)}
+            </strong>
+          );
+        }
+        if (tok.startsWith("`") && tok.endsWith("`")) {
+          return (
+            <code
+              key={tIdx}
+              className="px-1 py-0.5 rounded bg-navy-950/80 border border-slate-700/50 text-xs font-mono"
+            >
+              {tok.slice(1, -1)}
+            </code>
+          );
+        }
+        const linkMatch = tok.match(/^\[([^\]]+)\]\((https?:\/\/[^)]+)\)$/);
+        if (linkMatch) {
+          return (
+            <a
+              key={tIdx}
+              href={linkMatch[2]}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-brand-blue underline hover:opacity-80"
+            >
+              {linkMatch[1]}
+            </a>
+          );
+        }
+        return tok;
+      });
+  };
+
   const formatMarkdownSegment = (segment: string, keyPrefix: number) => {
     const blocks = segment.split(/(```[\s\S]*?```)/g);
     return blocks.map((block, bIdx) => {
@@ -566,34 +606,81 @@ export const ChatPage: React.FC<ChatPageProps> = ({
           </pre>
         );
       }
+
       const lines = block.split("\n");
+      const elements: React.ReactNode[] = [];
+      let i = 0;
+
+      while (i < lines.length) {
+        const line = lines[i];
+        // Parse consecutive Markdown table lines into an HTML table
+        if (
+          line.trim().startsWith("|") &&
+          line.trim().endsWith("|") &&
+          i + 1 < lines.length &&
+          /^\s*\|(?:\s*:?-+:?\s*\|)+\s*$/.test(lines[i + 1])
+        ) {
+          const parseCells = (row: string) =>
+            row
+              .trim()
+              .slice(1, -1)
+              .split("|")
+              .map((c) => c.trim());
+          const headers = parseCells(line);
+          i += 2;
+          const bodyRows: string[][] = [];
+          while (i < lines.length && lines[i].trim().startsWith("|") && lines[i].trim().endsWith("|")) {
+            bodyRows.push(parseCells(lines[i]));
+            i++;
+          }
+          elements.push(
+            <div key={`tbl-${i}`} className="my-2 overflow-x-auto rounded-lg border border-slate-700/60">
+              <table className="w-full text-xs text-left border-collapse">
+                <thead className="bg-navy-950/80 border-b border-slate-700/60">
+                  <tr>
+                    {headers.map((h, hIdx) => (
+                      <th key={hIdx} className="px-3 py-2 font-semibold text-slate-200">
+                        {renderInlineTokens(h)}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {bodyRows.map((cells, rIdx) => (
+                    <tr key={rIdx} className="border-t border-slate-700/40 bg-navy-900/40">
+                      {cells.map((cell, cIdx) => (
+                        <td key={cIdx} className="px-3 py-1.5 text-slate-300 align-top">
+                          {renderInlineTokens(cell)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+          continue;
+        }
+
+        const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
+        if (headingMatch) {
+          elements.push(
+            <div key={`h-${i}`} className="font-bold text-sm pt-1">
+              {renderInlineTokens(headingMatch[2])}
+            </div>
+          );
+        } else {
+          const rendered = renderInlineTokens(line);
+          elements.push(
+            <div key={`l-${i}`}>{line.trim() ? rendered : "\u00A0"}</div>
+          );
+        }
+        i++;
+      }
+
       return (
-        <div key={`${keyPrefix}-t-${bIdx}`} className="whitespace-pre-wrap space-y-1">
-          {lines.map((line, lIdx) => {
-            const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
-            const target = headingMatch ? headingMatch[2] : line;
-            const tokens = target.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((tok, tIdx) => {
-              if (tok.startsWith("**") && tok.endsWith("**")) {
-                return <strong key={tIdx} className="font-semibold">{tok.slice(2, -2)}</strong>;
-              }
-              if (tok.startsWith("`") && tok.endsWith("`")) {
-                return (
-                  <code key={tIdx} className="px-1 py-0.5 rounded bg-navy-950/80 border border-slate-700/50 text-xs font-mono">
-                    {tok.slice(1, -1)}
-                  </code>
-                );
-              }
-              return tok;
-            });
-            if (headingMatch) {
-              return (
-                <div key={lIdx} className="font-bold text-sm pt-1">
-                  {tokens}
-                </div>
-              );
-            }
-            return <div key={lIdx}>{tokens.length ? tokens : "\u00A0"}</div>;
-          })}
+        <div key={`${keyPrefix}-t-${bIdx}`} className="space-y-1">
+          {elements}
         </div>
       );
     });
