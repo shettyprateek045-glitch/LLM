@@ -15,6 +15,7 @@ from ..schemas.knowledge import DocumentDetailResponse, DocumentResponse
 from ..security import get_current_user
 from ..ai.rag.extractor import extract_pages, get_file_ext, SUPPORTED_EXTS
 from ..ai.rag.chunker import chunk_text
+from ..ai.rag.hybrid import HybridRAG
 from ..ai.rag.vector_store import VectorStore
 
 router = APIRouter(prefix="/knowledge", tags=["Knowledge Base & RAG"])
@@ -145,6 +146,45 @@ def delete_document(doc_id: str, current_user: User = Depends(get_current_user),
 
 from pydantic import BaseModel
 from ..ai.llm import LLMClient
+
+
+class RetrieveRequest(BaseModel):
+    query: str
+    top_k: int = 6
+
+
+@router.post("/retrieve")
+def retrieve_relevant_passages(
+    req: RetrieveRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Retrieve top-K Hybrid RAG (ChromaDB Vector + BM25 RRF) chunks from the user's documents."""
+    q = req.query.strip()
+    if not q:
+        return {"query": q, "results": []}
+
+    docs = {
+        d.id: d.filename
+        for d in db.query(Document).filter(Document.user_id == current_user.id).all()
+    }
+    all_chunks = db.query(DocumentChunk).filter(DocumentChunk.user_id == current_user.id).all()
+    if not all_chunks:
+        return {"query": q, "results": []}
+
+    chunk_dicts = [
+        {
+            "content": c.content,
+            "document_id": c.document_id,
+            "filename": docs.get(c.document_id, "Document"),
+            "chunk_index": c.chunk_index,
+            "page_number": c.page_number,
+        }
+        for c in all_chunks
+    ]
+    rag = HybridRAG(user_id=current_user.id, all_user_chunks=chunk_dicts)
+    results = rag.search(q, top_k=min(max(req.top_k, 1), 15))
+    return {"query": q, "results": results}
 
 
 class DocCompareRequest(BaseModel):

@@ -348,7 +348,7 @@ export function App() {
             )}
             {visitedTabs.has("knowledge") && (
               <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "knowledge" ? "" : "hidden"}`}>
-                <KnowledgePage />
+                <KnowledgePage onAskInChat={() => setCurrentTab("chat")} />
               </div>
             )}
             {visitedTabs.has("agents") && (

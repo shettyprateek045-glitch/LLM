@@ -16,7 +16,11 @@ import {
 } from "lucide-react";
 import { apiFetch } from "../lib/api";
 
-export const KnowledgePage: React.FC = () => {
+interface KnowledgePageProps {
+  onAskInChat?: () => void;
+}
+
+export const KnowledgePage: React.FC<KnowledgePageProps> = ({ onAskInChat }) => {
   const [activeTab, setActiveTab] = useState<"library" | "compare">("library");
   const [documents, setDocuments] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -24,6 +28,11 @@ export const KnowledgePage: React.FC = () => {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+
+  // RAG Retrieval Preview States
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searching, setSearching] = useState(false);
+  const [searchResults, setSearchResults] = useState<any[] | null>(null);
 
   // Document Compare States
   const [doc1Id, setDoc1Id] = useState("");
@@ -142,6 +151,28 @@ export const KnowledgePage: React.FC = () => {
     setTimeout(() => setCopiedCompare(false), 2000);
   };
 
+  const handleRetrieveSearch = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const q = searchQuery.trim();
+    if (!q) {
+      setSearchResults(null);
+      return;
+    }
+    setSearching(true);
+    setError("");
+    try {
+      const res = await apiFetch("/knowledge/retrieve", {
+        method: "POST",
+        body: JSON.stringify({ query: q, top_k: 6 }),
+      });
+      setSearchResults(res.results || []);
+    } catch (err: any) {
+      setError(err.message || "Retrieval search failed");
+    } finally {
+      setSearching(false);
+    }
+  };
+
   return (
     <div className="flex-1 flex flex-col overflow-hidden p-6 gap-4 max-w-7xl mx-auto w-full">
       {/* Top Navigation Mode Bar */}
@@ -206,10 +237,10 @@ export const KnowledgePage: React.FC = () => {
 
             {/* Upload Button */}
             <label className="w-full py-2.5 px-3 mb-4 bg-brand-blue/20 hover:bg-brand-blue/30 border border-brand-blue/40 text-brand-cyan rounded-xl text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-all shadow-sm">
-              <Upload size={14} /> {uploading ? "Ingesting & Chunking..." : "Upload Document"}
+              <Upload size={14} /> {uploading ? "Processing PDF & Indexing..." : "Upload PDF / Document"}
               <input
                 type="file"
-                accept=".pdf,.docx,.txt,.md,.py,.json,.png,.jpg"
+                accept=".pdf,.docx,.txt,.md,.csv,.py,.json,.png,.jpg"
                 onChange={handleFileUpload}
                 disabled={uploading}
                 className="hidden"
@@ -251,9 +282,91 @@ export const KnowledgePage: React.FC = () => {
             </div>
           </div>
 
-          {/* Document Chunks Inspector Right Canvas */}
-          <div className="flex-1 bg-navy-900 border border-slate-800 rounded-2xl flex flex-col p-6 shadow-sm overflow-hidden">
-            {selectedDoc ? (
+          {/* Document Chunks Inspector & Hybrid RAG Retriever Right Canvas */}
+          <div className="flex-1 bg-navy-900 border border-slate-800 rounded-2xl flex flex-col p-6 shadow-sm overflow-hidden gap-4">
+            {/* Interactive RAG Retrieval Bar */}
+            <form onSubmit={handleRetrieveSearch} className="flex items-center gap-2">
+              <div className="flex-1 flex items-center gap-2 bg-navy-950/90 border border-slate-700/80 rounded-xl px-3 py-2 focus-within:border-brand-blue">
+                <Search size={14} className="text-brand-cyan shrink-0" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    if (!e.target.value.trim()) setSearchResults(null);
+                  }}
+                  placeholder="Test RAG retrieval: search across your uploaded PDFs & documents..."
+                  className="flex-1 bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={searching || !searchQuery.trim()}
+                className="px-3.5 py-2 bg-brand-blue hover:bg-blue-600 disabled:opacity-40 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shrink-0"
+              >
+                <Sparkles size={13} /> {searching ? "Searching..." : "Retrieve"}
+              </button>
+              {onAskInChat && (
+                <button
+                  type="button"
+                  onClick={onAskInChat}
+                  className="px-3 py-2 bg-navy-800 hover:bg-slate-800 border border-slate-700 text-brand-cyan rounded-xl text-xs font-semibold flex items-center gap-1 shrink-0"
+                  title="Ask questions grounded on your documents in AI Chat"
+                >
+                  Ask in Chat <ArrowRight size={13} />
+                </button>
+              )}
+            </form>
+
+            {searchResults !== null ? (
+              <div className="flex-1 flex flex-col overflow-hidden">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                    <Layers size={16} className="text-brand-cyan" /> Hybrid RAG Retrieved Passages ({searchResults.length})
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setSearchResults(null)}
+                    className="text-xs text-brand-blue hover:underline"
+                  >
+                    Back to Document Chunks
+                  </button>
+                </div>
+                <div className="mt-3 flex-1 overflow-y-auto space-y-3 pr-2">
+                  {searchResults.length > 0 ? (
+                    searchResults.map((hit: any, idx: number) => (
+                      <div
+                        key={idx}
+                        className="p-3.5 bg-navy-950/80 border border-slate-800/80 rounded-xl space-y-1.5 shadow-sm"
+                      >
+                        <div className="flex items-center justify-between text-[11px] text-slate-400">
+                          <span className="font-semibold text-brand-blue">
+                            [{hit.tag || `S${idx + 1}`}] {hit.filename || "Document"}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            {hit.rrf_score !== undefined && (
+                              <span className="text-[10px] text-emerald-400 font-medium">
+                                RRF {hit.rrf_score}
+                              </span>
+                            )}
+                            <span className="bg-slate-800 px-1.5 py-0.5 rounded text-[10px]">
+                              Page {hit.page_number || 1}
+                            </span>
+                          </div>
+                        </div>
+                        <p className="text-xs text-slate-300 leading-relaxed whitespace-pre-wrap">
+                          {hit.content}
+                        </p>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="text-center py-12 text-slate-500 text-xs">
+                      No matching passages found in your uploaded documents for "{searchQuery}".
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : selectedDoc ? (
               <div className="flex-1 flex flex-col overflow-hidden">
                 <div className="flex items-center justify-between pb-4 border-b border-slate-800">
                   <div>

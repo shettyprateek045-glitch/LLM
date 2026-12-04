@@ -275,3 +275,47 @@ def test_knowledge_compare_schema_and_endpoint(auth_headers, monkeypatch):
 
     client.delete(f"/api/knowledge/documents/{d1}", headers=auth_headers)
     client.delete(f"/api/knowledge/documents/{d2}", headers=auth_headers)
+
+
+def test_pdf_upload_and_retrieve_rag(auth_headers):
+    stream_body = b"BT /F1 12 Tf 72 720 Td (NeuroPilot Week 3 RAG Guide: Hybrid search uses ChromaDB and BM25.) Tj ET"
+    pdf_bytes = (
+        b"%PDF-1.4\n"
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+        b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n"
+        b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n"
+        b"4 0 obj << /Length " + str(len(stream_body)).encode() + b" >> stream\n"
+        + stream_body
+        + b"\nendstream endobj\n"
+        b"5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n"
+        b"xref\n0 6\n"
+        b"0000000000 65535 f \n"
+        b"0000000009 00000 n \n"
+        b"0000000058 00000 n \n"
+        b"0000000115 00000 n \n"
+        b"0000000241 00000 n \n"
+        b"trailer << /Size 6 /Root 1 0 R >>\nstartxref\n380\n%%EOF"
+    )
+
+    up = client.post(
+        "/api/knowledge/upload",
+        files={"file": ("week3_guide.pdf", pdf_bytes, "application/pdf")},
+        data={"folder": "Week3"},
+        headers=auth_headers,
+    )
+    assert up.status_code == 200, up.text
+    doc_id = up.json()["id"]
+    assert up.json()["file_type"] == "pdf"
+    assert up.json()["chunk_count"] >= 1
+
+    ret = client.post(
+        "/api/knowledge/retrieve",
+        json={"query": "Hybrid search ChromaDB BM25", "top_k": 4},
+        headers=auth_headers,
+    )
+    assert ret.status_code == 200, ret.text
+    results = ret.json()["results"]
+    assert len(results) >= 1
+    assert any("ChromaDB" in r["content"] and r.get("filename") == "week3_guide.pdf" for r in results)
+
+    client.delete(f"/api/knowledge/documents/{doc_id}", headers=auth_headers)

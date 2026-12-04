@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..database import get_db
 from ..models.chat import Session as ChatSession, Message
-from ..models.knowledge import DocumentChunk
+from ..models.knowledge import Document, DocumentChunk
 from ..models.memory import MemoryCard
 from ..models.user import User
 from ..schemas.chat import (
@@ -202,20 +202,36 @@ def send_chat_message(
     if req.enable_rag and not req.is_temporary:
         has_chunks = db.query(DocumentChunk.id).filter(DocumentChunk.user_id == current_user.id).first()
         if has_chunks:
+            doc_names = {
+                d.id: d.filename
+                for d in db.query(Document).filter(Document.user_id == current_user.id).all()
+            }
             all_chunks = db.query(DocumentChunk).filter(DocumentChunk.user_id == current_user.id).all()
             chunk_dicts = [
-                {"content": c.content, "document_id": c.document_id, "chunk_index": c.chunk_index, "page_number": c.page_number}
+                {
+                    "content": c.content,
+                    "document_id": c.document_id,
+                    "filename": doc_names.get(c.document_id, "Document"),
+                    "chunk_index": c.chunk_index,
+                    "page_number": c.page_number,
+                }
                 for c in all_chunks
             ]
             if chunk_dicts:
                 rag = HybridRAG(user_id=current_user.id, all_user_chunks=chunk_dicts)
-                sources = rag.search(sanitized_text, top_k=4)
+                sources = rag.search(sanitized_text, top_k=5)
                 if sources:
                     passages_str = "\n\n".join(
-                        f"[{s['tag']}] ({s.get('filename', 'Doc')}{', p.' + str(s['page_number']) if s.get('page_number') else ''}):\n{s['content']}"
+                        f"[{s['tag']}] ({s.get('filename', 'Document')}{', p.' + str(s['page_number']) if s.get('page_number') else ''}):\n{s['content']}"
                         for s in sources
                     )
-                    context_msgs.append({"role": "system", "content": f"[Retrieved Documents Grounding]:\n{passages_str}"})
+                    context_msgs.append({
+                        "role": "system",
+                        "content": (
+                            "[Retrieved Documents Grounding — answer based on the following document excerpts and cite [S1], [S2], etc. accurately]:\n"
+                            f"{passages_str}"
+                        ),
+                    })
 
     # Add historical branch messages in a single query instead of N+1 selects
     if session and parent_id:

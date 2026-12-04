@@ -5,6 +5,13 @@
  * Browser Gemini SSE streaming when a BYOK key is configured.
  */
 
+import {
+  buildExtractiveDocumentAnswer,
+  chunkExtractedPages,
+  extractDocumentPages,
+  retrieveHybridChunks,
+} from "./localRag";
+
 const USERS_KEY = "neuropilot_local_users";
 const DATA_PREFIX = "neuropilot_local_data_";
 const GEMINI_STORAGE_KEY = "neuropilot_gemini_key";
@@ -382,36 +389,7 @@ function evaluateSafeMathExpression(exprRaw: string): number | null {
 }
 
 function searchLocalDocuments(query: string, documents: any[]): any[] {
-  if (!documents?.length) return [];
-  const terms = query
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .split(/\s+/)
-    .filter((w) => w.length >= 3);
-  if (!terms.length) return [];
-
-  const scored: any[] = [];
-  for (const doc of documents) {
-    for (const chunk of doc.chunks || []) {
-      const lc = (chunk.content || "").toLowerCase();
-      let score = 0;
-      for (const term of terms) {
-        if (lc.includes(term)) score += 1;
-      }
-      if (score > 0) {
-        scored.push({
-          score,
-          document_id: doc.id,
-          filename: doc.filename,
-          page_number: chunk.page_number || 1,
-          chunk_index: chunk.chunk_index || 0,
-          content: chunk.content,
-        });
-      }
-    }
-  }
-  scored.sort((a, b) => b.score - a.score);
-  return scored.slice(0, 4).map((item, idx) => ({ ...item, tag: `S${idx + 1}` }));
+  return retrieveHybridChunks(query, documents, 5);
 }
 
 const STOP_WORDS = new Set([
@@ -554,17 +532,18 @@ async function buildSmartFallbackAnswer(
   const ql = q.toLowerCase();
   const sources = searchLocalDocuments(q, documents);
 
-  // 1. Uploaded document match
-  if (sources.length > 0 && /\b(doc|document|pdf|file|uploaded|summarize|mention|what does)\b/i.test(ql)) {
-    const excerptLines = sources
-      .map((s) => `- **[${s.tag}] ${s.filename} (p.${s.page_number}):** ${s.content.slice(0, 320).trim()}${s.content.length > 320 ? "…" : ""}`)
-      .join("\n");
+  // 1. Uploaded PDF / document hybrid RAG match (triggers automatically on strong matches or explicit doc queries)
+  if (
+    sources.length > 0 &&
+    (sources[0].match_strength >= 0.16 ||
+      /\b(doc|document|pdf|file|uploaded|summarize|summary|page|according|notes|mention|what does|week)\b/i.test(ql))
+  ) {
     return {
-      answer: `### Document Grounded Results\nRelevant passages found in your uploaded Knowledge Base for **"${q}"**:\n\n${excerptLines}`,
+      answer: buildExtractiveDocumentAnswer(q, sources),
       sources,
       followups: [
-        "Summarize the key takeaways across these sections",
-        "Compare two uploaded documents in detail",
+        "Summarize the key takeaways from this document",
+        "List the main requirements or steps mentioned in this PDF",
       ],
     };
   }
@@ -996,22 +975,30 @@ export async function handleLocalApi(endpoint: string, options: RequestInit = {}
   if (endpoint === "/knowledge/upload" && method === "POST" && options.body instanceof FormData) {
     const file = options.body.get("file") as File | null;
     if (!file) throw new Error("No file selected");
-    const rawText = await file.text();
-    const printableText = rawText.replace(/[^\x20-\x7E\n\r\t]/g, " ").replace(/\s{3,}/g, " ").trim();
-    const content = printableText.length >= 20 ? printableText.slice(0, 6000) : `Uploaded document: ${file.name} (${file.size} bytes)`;
+    const folder = String(options.body.get("folder") || "General");
+    const pages = await extractDocumentPages(file);
+    const chunks = chunkExtractedPages(pages, 160, 35);
     const doc = {
       id: `doc_${Date.now()}`,
       filename: file.name,
-      folder: "General",
-      file_type: file.name.split(".").pop() || "txt",
+      folder,
+      file_type: (file.name.split(".").pop() || "txt").toLowerCase(),
       size_bytes: file.size,
-      chunk_count: Math.max(1, Math.ceil(content.length / 800)),
+      chunk_count: chunks.length,
       created_at: new Date().toISOString(),
-      chunks: [{ chunk_index: 0, page_number: 1, content }],
+      chunks: chunks.length
+        ? chunks
+        : [{ id: 1, chunk_index: 0, page_number: 1, content: `Uploaded document: ${file.name}` }],
     };
     store.documents.unshift(doc);
     saveUserStore(userId, store);
     return doc;
+  }
+  if (endpoint === "/knowledge/retrieve" && method === "POST") {
+    const query = String(body.query || "").trim();
+    const topK = Number(body.top_k || 6);
+    const results = query ? retrieveHybridChunks(query, store.documents, topK) : [];
+    return { query, results };
   }
   if (endpoint === "/knowledge/compare" && method === "POST") {
     const d1 = store.documents.find((x: any) => x.id === body.doc_id_1);
@@ -1413,8 +1400,8 @@ export async function localStreamChat(
         parts: [{ text: m.content || "" }],
       }));
       const ragContext = docSources.length
-        ? `\n\n[Retrieved Documents]:\n${docSources
-            .map((s) => `[${s.tag}] (${s.filename}): ${s.content}`)
+        ? `\n\n[Retrieved Documents Grounding — answer based strictly on these excerpts and cite [S1], [S2], etc.]:\n${docSources
+            .map((s) => `[${s.tag}] (${s.filename}, p.${s.page_number}): ${s.content}`)
             .join("\n\n")}`
         : "";
       const userParts: any[] = [];

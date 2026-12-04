@@ -79,6 +79,8 @@ export const ChatPage: React.FC<ChatPageProps> = ({
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<any[]>([]);
   const [imageAttachment, setImageAttachment] = useState<{ base64: string; mime: string } | null>(null);
+  const [docUploadStatus, setDocUploadStatus] = useState<string | null>(null);
+  const [docUploading, setDocUploading] = useState(false);
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
 
@@ -371,16 +373,43 @@ export const ChatPage: React.FC<ChatPageProps> = ({
     }
   };
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAttachmentUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const res = reader.result as string;
-      const base64 = res.split(",")[1];
-      setImageAttachment({ base64, mime: file.type });
-    };
-    reader.readAsDataURL(file);
+
+    if (file.type.startsWith("image/")) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = reader.result as string;
+        const base64 = res.split(",")[1];
+        setImageAttachment({ base64, mime: file.type });
+      };
+      reader.readAsDataURL(file);
+      return;
+    }
+
+    // Document upload directly into Hybrid RAG (PDF, DOCX, TXT, MD, CSV, JSON, Code)
+    setDocUploading(true);
+    setDocUploadStatus(`Processing "${file.name}" for RAG...`);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("folder", "ChatUploads");
+      const uploaded = await apiFetch("/knowledge/upload", {
+        method: "POST",
+        body: formData,
+      });
+      setDocUploadStatus(
+        `Indexed "${uploaded.filename || file.name}" (${uploaded.chunk_count || 1} chunk${
+          (uploaded.chunk_count || 1) === 1 ? "" : "s"
+        }) — Ask questions about it below`
+      );
+    } catch (err: any) {
+      setDocUploadStatus(`Upload failed: ${err.message || "Could not process document"}`);
+    } finally {
+      setDocUploading(false);
+    }
   };
 
   const playTTS = async (text: string, langCode?: string) => {
@@ -1138,6 +1167,21 @@ export const ChatPage: React.FC<ChatPageProps> = ({
               </div>
             </div>
 
+            {docUploadStatus && (
+              <div className="p-2 bg-navy-800 rounded-lg border border-slate-700 flex items-center justify-between w-max max-w-full gap-3">
+                <span className="text-xs text-brand-cyan font-medium truncate">
+                  📄 {docUploadStatus}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDocUploadStatus(null)}
+                  className="text-slate-400 hover:text-white text-xs font-bold shrink-0"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
             {imageAttachment && (
               <div className="p-2 bg-navy-800 rounded-lg border border-slate-700 flex items-center justify-between w-max gap-3">
                 <span className="text-xs text-brand-cyan font-medium">📷 Image Attached for Vision Analysis</span>
@@ -1151,12 +1195,16 @@ export const ChatPage: React.FC<ChatPageProps> = ({
             )}
 
             <div className="flex items-center gap-2 bg-navy-800 border border-slate-700/80 rounded-xl px-3 py-2 shadow-inner focus-within:border-brand-blue transition-all">
-              <label className="text-slate-400 hover:text-white cursor-pointer p-1" title="Attach Image">
+              <label
+                className="text-slate-400 hover:text-white cursor-pointer p-1"
+                title="Upload PDF/Document for RAG or Attach Image"
+              >
                 <Paperclip size={18} />
                 <input
                   type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={handleImageUpload}
+                  accept=".pdf,.docx,.txt,.md,.csv,.json,.py,image/png,image/jpeg,image/webp"
+                  onChange={handleAttachmentUpload}
+                  disabled={docUploading}
                   className="hidden"
                 />
               </label>
