@@ -30,9 +30,9 @@ class ModelCouncil:
         if models:
             self.models = models
         else:
-            selected = ["gemini-3.5-flash-lite"]
-            selected.append("llama-3.3-70b-versatile" if settings.GROQ_API_KEY else "gemini-3.5-flash")
-            selected.append("gpt-4o-mini" if settings.OPENAI_API_KEY else "gemini-3.1-flash-lite")
+            selected = ["gemini-3.5-flash"]
+            selected.append("llama-3.3-70b-versatile" if settings.GROQ_API_KEY else "gemini-3.1-flash-lite")
+            selected.append("gpt-4o-mini" if settings.OPENAI_API_KEY else "gemini-3.1-flash-lite-preview")
             self.models = selected
 
     def deliberate(self, prompt: str) -> Dict[str, Any]:

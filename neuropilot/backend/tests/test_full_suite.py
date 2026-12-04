@@ -241,7 +241,8 @@ def test_gemini_503_failover_stream_and_complete(monkeypatch):
     chunks = [val for kind, val in llm.stream([{"role": "user", "content": "hi"}]) if kind == "text"]
     assert "".join(chunks) == "Failover OK"
     assert llm.complete([{"role": "user", "content": "hi"}]) == "Complete Failover OK"
-    assert any("gemini-3.5-flash-lite:" in u for u in calls)
+    assert any("gemini-3.5-flash:" in u for u in calls)
+    assert any("gemini-3.1-flash-lite:" in u for u in calls)
 
 
 def test_knowledge_compare_schema_and_endpoint(auth_headers, monkeypatch):

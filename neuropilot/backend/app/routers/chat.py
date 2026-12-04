@@ -197,31 +197,41 @@ def send_chat_message(
 
     context_msgs.append({"role": "system", "content": system_prompt})
 
-    # Retrieve RAG passages if enabled
+    # Retrieve RAG passages if enabled (skip expensive index build if user has no chunks)
     sources = []
     if req.enable_rag and not req.is_temporary:
-        all_chunks = db.query(DocumentChunk).filter(DocumentChunk.user_id == current_user.id).all()
-        chunk_dicts = [
-            {"content": c.content, "document_id": c.document_id, "chunk_index": c.chunk_index, "page_number": c.page_number}
-            for c in all_chunks
-        ]
-        if chunk_dicts:
-            rag = HybridRAG(user_id=current_user.id, all_user_chunks=chunk_dicts)
-            sources = rag.search(sanitized_text, top_k=4)
-            if sources:
-                passages_str = "\n\n".join(
-                    f"[{s['tag']}] ({s.get('filename', 'Doc')}{', p.' + str(s['page_number']) if s.get('page_number') else ''}):\n{s['content']}"
-                    for s in sources
-                )
-                context_msgs.append({"role": "system", "content": f"[Retrieved Documents Grounding]:\n{passages_str}"})
+        has_chunks = db.query(DocumentChunk.id).filter(DocumentChunk.user_id == current_user.id).first()
+        if has_chunks:
+            all_chunks = db.query(DocumentChunk).filter(DocumentChunk.user_id == current_user.id).all()
+            chunk_dicts = [
+                {"content": c.content, "document_id": c.document_id, "chunk_index": c.chunk_index, "page_number": c.page_number}
+                for c in all_chunks
+            ]
+            if chunk_dicts:
+                rag = HybridRAG(user_id=current_user.id, all_user_chunks=chunk_dicts)
+                sources = rag.search(sanitized_text, top_k=4)
+                if sources:
+                    passages_str = "\n\n".join(
+                        f"[{s['tag']}] ({s.get('filename', 'Doc')}{', p.' + str(s['page_number']) if s.get('page_number') else ''}):\n{s['content']}"
+                        for s in sources
+                    )
+                    context_msgs.append({"role": "system", "content": f"[Retrieved Documents Grounding]:\n{passages_str}"})
 
-    # Add historical branch messages
+    # Add historical branch messages in a single query instead of N+1 selects
     if session and parent_id:
+        session_msgs = (
+            db.query(Message)
+            .filter(Message.session_id == session.id, Message.user_id == current_user.id)
+            .all()
+        )
+        msg_by_id = {m.id: m for m in session_msgs}
         branch_history = []
-        curr = db.query(Message).filter(Message.id == parent_id, Message.user_id == current_user.id).first()
-        while curr:
+        curr = msg_by_id.get(parent_id)
+        visited_ids = set()
+        while curr and curr.id not in visited_ids:
+            visited_ids.add(curr.id)
             branch_history.append({"role": curr.role, "content": curr.content})
-            curr = db.query(Message).filter(Message.id == curr.parent_id, Message.user_id == current_user.id).first() if curr.parent_id else None
+            curr = msg_by_id.get(curr.parent_id) if curr.parent_id else None
         branch_history.reverse()
         context_msgs.extend(branch_history[-10:])
 

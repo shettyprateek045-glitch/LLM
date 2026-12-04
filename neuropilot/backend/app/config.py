@@ -6,7 +6,8 @@ import os
 from pathlib import Path
 from pydantic_settings import BaseSettings
 
-BASE_DIR = Path(__file__).resolve().parent.parent.parent
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+BASE_DIR = BACKEND_DIR.parent
 IS_VERCEL = bool(os.getenv("VERCEL") or os.getenv("VERCEL_ENV"))
 STORAGE_DIR = Path("/tmp/neuropilot") if IS_VERCEL else BASE_DIR
 
@@ -33,7 +34,7 @@ class Settings(BaseSettings):
     
     # Default Routing
     DEFAULT_PROVIDER: str = "gemini"
-    DEFAULT_MODEL: str = "gemini-3.5-flash-lite"
+    DEFAULT_MODEL: str = "gemini-3.5-flash"
     
     # Uploads & Storage
     MAX_UPLOAD_MB: int = 25
@@ -118,7 +119,7 @@ class Settings(BaseSettings):
     }
 
     class Config:
-        env_file = ".env"
+        env_file = (str(BACKEND_DIR / ".env"), ".env")
         extra = "allow"
 
 

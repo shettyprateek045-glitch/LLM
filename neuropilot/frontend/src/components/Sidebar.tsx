@@ -102,7 +102,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button
               key={item.id}
               onClick={() => setCurrentTab(item.id)}
-              className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all ${
+              className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors duration-75 ${
                 isActive
                   ? "bg-brand-blue text-white shadow-sm shadow-brand-blue/30"
                   : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"

@@ -26,8 +26,19 @@ import {
   ExternalLink,
   Scale,
   Trash2,
+  Key,
+  X,
 } from "lucide-react";
-import { apiFetch, clearApiCache, getApiBase, getToken, streamChat } from "../lib/api";
+import {
+  apiFetch,
+  clearApiCache,
+  getApiBase,
+  getBrowserGeminiKey,
+  getToken,
+  setBrowserGeminiKey,
+  setCustomApiBase,
+  streamChat,
+} from "../lib/api";
 import { isLocalToken } from "../lib/localFallback";
 import { InteractiveChart } from "../components/InteractiveChart";
 
@@ -76,28 +87,52 @@ export const ChatPage: React.FC<ChatPageProps> = ({
   const [selectedLanguage, setSelectedLanguage] = useState("en-US");
   const [autoReadout, setAutoReadout] = useState(false);
   const [interimVoiceText, setInterimVoiceText] = useState("");
+  const [geminiReady, setGeminiReady] = useState<boolean>(() => Boolean(getBrowserGeminiKey()));
+  const [showConnectModal, setShowConnectModal] = useState(false);
+  const [keyInput, setKeyInput] = useState(() => getBrowserGeminiKey());
+  const [apiInput, setApiInput] = useState(() => localStorage.getItem("neuropilot_api_base") || "");
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const recognitionRef = useRef<any>(null);
   const currentAudioRef = useRef<HTMLAudioElement | null>(null);
   const baseTextRef = useRef("");
+  const isStreamingRef = useRef(false);
+  const sessionIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    loadSessions();
-  }, [user]);
+    sessionIdRef.current = sessionId;
+  }, [sessionId]);
+
+  const checkAiConnection = async () => {
+    try {
+      const health = await apiFetch("/settings/health");
+      setGeminiReady(Boolean(health?.gemini_configured || getBrowserGeminiKey()));
+    } catch {
+      setGeminiReady(Boolean(getBrowserGeminiKey()));
+    }
+  };
 
   useEffect(() => {
-    if (externalSessionId && externalSessionId !== sessionId) {
+    setSessionId(null);
+    sessionIdRef.current = null;
+    setMessages([]);
+    loadSessions(false, false);
+    checkAiConnection();
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (isStreamingRef.current) return;
+    if (externalSessionId && externalSessionId !== sessionIdRef.current) {
       selectSession(externalSessionId);
     }
   }, [externalSessionId]);
 
-  const loadSessions = async () => {
+  const loadSessions = async (forceRefresh = true, skipAutoSelect = false) => {
     try {
-      const data = await apiFetch("/chat/sessions", { noCache: true });
+      const data = await apiFetch("/chat/sessions", { noCache: forceRefresh });
       setSessions(data || []);
-      if (data && data.length > 0 && !sessionId && !externalSessionId) {
+      if (!skipAutoSelect && !isStreamingRef.current && data && data.length > 0 && !sessionIdRef.current && !externalSessionId) {
         selectSession(data[0].id);
       }
     } catch {
@@ -107,12 +142,16 @@ export const ChatPage: React.FC<ChatPageProps> = ({
 
   const selectSession = async (id: string) => {
     setSessionId(id);
+    sessionIdRef.current = id;
     onSessionChange?.(id);
     try {
-      const data = await apiFetch(`/chat/sessions/${id}`, { noCache: true });
+      const data = await apiFetch(`/chat/sessions/${id}`);
       setMessages(data.messages || []);
     } catch (e) {
-      console.error(e);
+      // Clear stale cross-user session reference silently
+      setSessionId(null);
+      sessionIdRef.current = null;
+      onSessionChange?.(null);
     }
   };
 
@@ -123,17 +162,18 @@ export const ChatPage: React.FC<ChatPageProps> = ({
         body: JSON.stringify({ title: "New Workspace Chat" }),
       });
       setSessionId(data.id);
+      sessionIdRef.current = data.id;
       onSessionChange?.(data.id);
       setMessages([]);
-      loadSessions();
+      loadSessions(true, true);
     } catch (e) {
       console.error(e);
     }
   };
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+    messagesEndRef.current?.scrollIntoView({ behavior: streaming ? "auto" : "smooth" });
+  }, [messages, streaming]);
 
   const handleSendMessage = async (textToSend?: string) => {
     const text = (textToSend || input).trim();
@@ -166,17 +206,18 @@ export const ChatPage: React.FC<ChatPageProps> = ({
     };
 
     setMessages((prev) => [...prev, tempUserMsg, tempAsstMsg]);
+    isStreamingRef.current = true;
     setStreaming(true);
 
     abortControllerRef.current = new AbortController();
 
     try {
       let accumulatedAnswer = "";
-      let activeUserMsgId = tempUserId;
-      let activeAsstMsgId = tempAsstId;
+      const targetUserMsgId = tempUserId;
+      const targetAsstMsgId = tempAsstId;
       await streamChat(
         {
-          session_id: sessionId,
+          session_id: sessionIdRef.current,
           parent_id: lastPersistedMsg ? lastPersistedMsg.id : undefined,
           message: text,
           model: selectedModel,
@@ -193,19 +234,17 @@ export const ChatPage: React.FC<ChatPageProps> = ({
         },
         (event) => {
           if (event.type === "init") {
-            if (event.session_id && !sessionId) {
+            if (event.session_id && event.session_id !== sessionIdRef.current) {
+              sessionIdRef.current = event.session_id;
               setSessionId(event.session_id);
               onSessionChange?.(event.session_id);
             }
-            if (event.user_message_id) {
-              activeUserMsgId = event.user_message_id;
-            }
             setMessages((prev) =>
               prev.map((m) => {
-                if (m.id === tempUserId && event.user_message_id) {
+                if (m.id === targetUserMsgId && event.user_message_id) {
                   return { ...m, id: event.user_message_id };
                 }
-                if (m.id === activeAsstMsgId) {
+                if (m.id === targetAsstMsgId) {
                   return {
                     ...m,
                     meta: {
@@ -221,23 +260,25 @@ export const ChatPage: React.FC<ChatPageProps> = ({
             );
           } else if (event.type === "chunk") {
             accumulatedAnswer += event.content;
+            const snapshot = accumulatedAnswer;
             setMessages((prev) =>
-              prev.map((m) => (m.id === activeAsstMsgId ? { ...m, content: accumulatedAnswer } : m))
+              prev.map((m) => (m.id === targetAsstMsgId ? { ...m, content: snapshot } : m))
             );
           } else if (event.type === "error") {
             setMessages((prev) =>
               prev.map((m) =>
-                m.id === activeAsstMsgId
+                m.id === targetAsstMsgId
                   ? { ...m, content: `⚠️ ${event.error || "Inference error"}`, meta: { streaming: false } }
                   : m
               )
             );
+            isStreamingRef.current = false;
             setStreaming(false);
           } else if (event.type === "done") {
-            const finalId = event.assistant_message_id || activeAsstMsgId;
+            const finalId = event.assistant_message_id || targetAsstMsgId;
             setMessages((prev) =>
               prev.map((m) =>
-                m.id === activeAsstMsgId
+                m.id === targetAsstMsgId
                   ? {
                       ...m,
                       id: finalId,
@@ -245,6 +286,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                       meta: {
                         ...m.meta,
                         ...event.telemetry,
+                        sources: event.sources ?? m.meta?.sources,
                         followups: event.followups,
                         verifier: event.verifier,
                         streaming: false,
@@ -253,9 +295,8 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                   : m
               )
             );
-            activeAsstMsgId = finalId;
             clearApiCache();
-            loadSessions();
+            loadSessions(true, true);
             if (autoReadout && event.full_answer) {
               playTTS(event.full_answer);
             }
@@ -274,6 +315,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
         );
       }
     } finally {
+      isStreamingRef.current = false;
       setStreaming(false);
       abortControllerRef.current = null;
     }
@@ -614,9 +656,9 @@ export const ChatPage: React.FC<ChatPageProps> = ({
       {/* Main Chat Canvas */}
       <div className="flex-1 flex flex-col bg-navy-900 relative">
         {/* Top Chat Action Bar */}
-        <div className="h-10 px-4 border-b border-slate-800/80 bg-navy-950/40 flex items-center justify-between text-xs text-slate-400 shrink-0">
-          <div className="flex items-center gap-2">
-            <span className="font-medium text-slate-200">
+        <div className="h-10 px-4 border-b border-slate-800/80 bg-navy-950/40 flex items-center justify-between text-xs text-slate-400 shrink-0 relative">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-medium text-slate-200 truncate">
               {sessions.find((s) => s.id === sessionId)?.title || "Workspace Session"}
             </span>
             {isTemporary && (
@@ -626,26 +668,44 @@ export const ChatPage: React.FC<ChatPageProps> = ({
             )}
           </div>
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowConnectModal((prev) => !prev)}
+              className={`px-2 py-1 rounded-full border flex items-center gap-1.5 text-[11px] font-medium transition-colors duration-75 ${
+                geminiReady
+                  ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20"
+                  : "bg-amber-500/10 border-amber-500/30 text-amber-300 hover:bg-amber-500/20"
+              }`}
+              title={`Endpoint: ${getApiBase()} · Click to configure Gemini API Key or Backend URL`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  geminiReady ? "bg-emerald-400" : "bg-amber-400"
+                }`}
+              />
+              {geminiReady ? "Gemini Live" : "Connect Gemini"}
+            </button>
+
             {messages.length > 0 && (
               <div className="flex items-center gap-1.5">
                 <button
                   onClick={handleClearChat}
                   disabled={streaming || councilLoading}
-                  className="px-2 py-1 bg-navy-800 hover:bg-rose-950/60 text-slate-300 hover:text-rose-300 rounded border border-slate-700/60 hover:border-rose-500/40 flex items-center gap-1 text-[11px] transition-all shadow-xs disabled:opacity-40"
+                  className="px-2 py-1 bg-navy-800 hover:bg-rose-950/60 text-slate-300 hover:text-rose-300 rounded border border-slate-700/60 hover:border-rose-500/40 flex items-center gap-1 text-[11px] transition-colors duration-75 shadow-xs disabled:opacity-40"
                   title="Clear Conversation History"
                 >
                   <Trash2 size={11} /> Clear Chat
                 </button>
                 <button
                   onClick={exportAsMarkdown}
-                  className="px-2 py-1 bg-navy-800 hover:bg-slate-800 text-slate-300 hover:text-white rounded border border-slate-700/60 flex items-center gap-1 text-[11px] transition-all shadow-xs"
+                  className="px-2 py-1 bg-navy-800 hover:bg-slate-800 text-slate-300 hover:text-white rounded border border-slate-700/60 flex items-center gap-1 text-[11px] transition-colors duration-75 shadow-xs"
                   title="Export Chat as Markdown (.md)"
                 >
                   <Download size={11} /> Export .MD
                 </button>
                 <button
                   onClick={exportAsHTML}
-                  className="px-2 py-1 bg-navy-800 hover:bg-slate-800 text-slate-300 hover:text-white rounded border border-slate-700/60 flex items-center gap-1 text-[11px] transition-all shadow-xs"
+                  className="px-2 py-1 bg-navy-800 hover:bg-slate-800 text-slate-300 hover:text-white rounded border border-slate-700/60 flex items-center gap-1 text-[11px] transition-colors duration-75 shadow-xs"
                   title="Export Chat as Standalone HTML (.html)"
                 >
                   <ExternalLink size={11} /> Export HTML
@@ -653,6 +713,51 @@ export const ChatPage: React.FC<ChatPageProps> = ({
               </div>
             )}
           </div>
+
+          {showConnectModal && (
+            <div className="absolute right-4 top-11 z-40 w-80 bg-navy-950 border border-slate-700 rounded-xl p-3.5 shadow-2xl space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                  <Key size={13} className="text-brand-cyan" /> Connect Gemini / Backend
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowConnectModal(false)}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              <input
+                type="password"
+                value={keyInput}
+                onChange={(e) => setKeyInput(e.target.value)}
+                placeholder="Gemini API Key (AIza...)"
+                className="w-full px-2.5 py-1.5 bg-navy-900 border border-slate-700 rounded-lg text-xs text-white placeholder-slate-500 focus:border-brand-blue outline-none"
+              />
+              <input
+                type="text"
+                value={apiInput}
+                onChange={(e) => setApiInput(e.target.value)}
+                placeholder="Backend URL (optional, e.g. http://localhost:8000/api)"
+                className="w-full px-2.5 py-1.5 bg-navy-900 border border-slate-700 rounded-lg text-xs text-white placeholder-slate-500 focus:border-brand-blue outline-none"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setBrowserGeminiKey(keyInput);
+                    setCustomApiBase(apiInput);
+                    await checkAiConnection();
+                    setShowConnectModal(false);
+                  }}
+                  className="px-3 py-1 bg-brand-blue hover:bg-blue-600 text-white rounded-lg text-xs font-medium"
+                >
+                  Save & Connect
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Messages Stream */}

@@ -27,7 +27,7 @@ export function getApiBase(): string {
   ) {
     return "/api";
   }
-  return "http://localhost:8000/api";
+  return "http://127.0.0.1:8000/api";
 }
 
 export const API_BASE = getApiBase();
@@ -221,7 +221,7 @@ export async function streamChat(
 ) {
   const token = getToken();
   if (isLocalToken(token)) {
-    await localStreamChat(payload, onEvent);
+    await localStreamChat(payload, onEvent, signal);
     return;
   }
 
@@ -245,7 +245,7 @@ export async function streamChat(
     ).toLowerCase();
 
     if (isStaticHostResponse(response, contentType)) {
-      await localStreamChat(payload, onEvent);
+      await localStreamChat(payload, onEvent, signal);
       return;
     }
 
@@ -289,8 +289,13 @@ export async function streamChat(
       err instanceof TypeError ||
       (typeof err?.message === "string" &&
         err.message.toLowerCase().includes("failed to fetch"));
-    if (isNetworkError && base.startsWith("/")) {
-      await localStreamChat(payload, onEvent);
+    const isStaticRelativeOrNonLocalhost =
+      base.startsWith("/") ||
+      (typeof window !== "undefined" &&
+        window.location.hostname !== "localhost" &&
+        window.location.hostname !== "127.0.0.1");
+    if (isNetworkError && isStaticRelativeOrNonLocalhost) {
+      await localStreamChat(payload, onEvent, signal);
       return;
     }
     throw err;

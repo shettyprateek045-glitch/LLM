@@ -10,7 +10,7 @@ ROUTE_SPECS = {
     "math": {
         "icon": "🧮",
         "label": "Math & Calculations",
-        "model": "gemini-3.5-flash-lite",
+        "model": "gemini-3.5-flash",
         "temperature": 0.1,
         "persona": "General Assistant",
         "enable_tools": True,
@@ -19,7 +19,7 @@ ROUTE_SPECS = {
     "document": {
         "icon": "📄",
         "label": "Document Intelligence",
-        "model": "gemini-3.5-flash-lite",
+        "model": "gemini-3.5-flash",
         "temperature": 0.2,
         "persona": "Document Analyst",
         "enable_tools": True,
@@ -28,7 +28,7 @@ ROUTE_SPECS = {
     "code": {
         "icon": "💻",
         "label": "Software Engineering",
-        "model": "gemini-3.5-flash-lite",
+        "model": "gemini-3.5-flash",
         "temperature": 0.2,
         "persona": "Coding Assistant",
         "enable_tools": True,
@@ -46,7 +46,7 @@ ROUTE_SPECS = {
     "current_events": {
         "icon": "🌐",
         "label": "Live Web Search",
-        "model": "gemini-3.5-flash-lite",
+        "model": "gemini-3.5-flash",
         "temperature": 0.3,
         "persona": "General Assistant",
         "enable_tools": True,
@@ -55,7 +55,7 @@ ROUTE_SPECS = {
     "learning": {
         "icon": "🎓",
         "label": "Educational & Tutor",
-        "model": "gemini-3.5-flash-lite",
+        "model": "gemini-3.5-flash",
         "temperature": 0.4,
         "persona": "Study Tutor",
         "enable_tools": True,
@@ -73,7 +73,7 @@ ROUTE_SPECS = {
     "sensitive": {
         "icon": "🛡️",
         "label": "Privacy-Protected Query",
-        "model": "gemini-3.5-flash-lite",
+        "model": "gemini-3.5-flash",
         "temperature": 0.3,
         "persona": "General Assistant",
         "enable_tools": True,
@@ -82,7 +82,7 @@ ROUTE_SPECS = {
     "casual": {
         "icon": "💬",
         "label": "General Conversation",
-        "model": "gemini-3.5-flash-lite",
+        "model": "gemini-3.5-flash",
         "temperature": 0.6,
         "persona": "General Assistant",
         "enable_tools": False,

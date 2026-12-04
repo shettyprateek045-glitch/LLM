@@ -86,13 +86,17 @@ export function App() {
 
   // System & Model settings
   const [modelsCatalog, setModelsCatalog] = useState<Record<string, any>>({
-    "gemini-3.5-flash-lite": {
-      label: "Gemini 3.5 Flash Lite",
-      capabilities: ["chat", "tools", "vision", "embeddings"],
-    },
     "gemini-3.5-flash": {
       label: "Gemini 3.5 Flash",
       capabilities: ["chat", "tools", "vision"],
+    },
+    "gemini-3.1-flash-lite": {
+      label: "Gemini 3.1 Flash Lite (Fast)",
+      capabilities: ["chat", "tools", "vision"],
+    },
+    "gemini-3.5-flash-lite": {
+      label: "Gemini 3.5 Flash Lite",
+      capabilities: ["chat", "tools", "vision", "embeddings"],
     },
     "llama-3.3-70b-versatile": {
       label: "Llama 3.3 70B (Groq)",
@@ -107,7 +111,7 @@ export function App() {
       capabilities: ["chat", "tools"],
     },
   });
-  const [selectedModel, setSelectedModel] = useState("gemini-3.5-flash-lite");
+  const [selectedModel, setSelectedModel] = useState("gemini-3.5-flash");
   const [selectedPersona, setSelectedPersona] = useState("default");
   const [isTemporary, setIsTemporary] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
@@ -130,8 +134,8 @@ export function App() {
     }
     const ric = (window as any).requestIdleCallback;
     const handle = ric
-      ? ric(() => prefetchWorkspaceModules(), { timeout: 1200 })
-      : window.setTimeout(prefetchWorkspaceModules, 400);
+      ? ric(() => prefetchWorkspaceModules(), { timeout: 300 })
+      : window.setTimeout(prefetchWorkspaceModules, 80);
     return () => {
       if (ric && (window as any).cancelIdleCallback) {
         (window as any).cancelIdleCallback(handle);
@@ -142,6 +146,10 @@ export function App() {
   }, []);
 
   const updateAuthenticatedUser = (u: any | null) => {
+    if (!u || (user && u.id !== user.id)) {
+      setActiveSessionId(null);
+      setVisitedTabs(new Set(["dashboard"]));
+    }
     writeCachedUser(u);
     setUser(u);
   };
@@ -197,6 +205,9 @@ export function App() {
 
   const handleLogout = () => {
     removeToken();
+    setActiveSessionId(null);
+    setCurrentTab("dashboard");
+    setVisitedTabs(new Set(["dashboard"]));
     updateAuthenticatedUser(null);
   };
 
