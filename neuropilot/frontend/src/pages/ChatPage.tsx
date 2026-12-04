@@ -25,6 +25,7 @@ import {
   Share2,
   ExternalLink,
   Scale,
+  Trash2,
 } from "lucide-react";
 import { API_BASE, apiFetch, clearApiCache, streamChat } from "../lib/api";
 import { InteractiveChart } from "../components/InteractiveChart";
@@ -541,6 +542,19 @@ export const ChatPage: React.FC<ChatPageProps> = ({
     );
   };
 
+  const handleClearChat = async () => {
+    if (streaming || councilLoading) return;
+    if (sessionId && !isTemporary) {
+      try {
+        await apiFetch(`/chat/sessions/${sessionId}/messages`, { method: "DELETE" });
+        clearApiCache();
+      } catch (e) {
+        console.error(e);
+      }
+    }
+    setMessages([]);
+  };
+
   const handleRewind = async (msgId: number) => {
     try {
       await apiFetch("/chat/rewind", {
@@ -606,6 +620,14 @@ export const ChatPage: React.FC<ChatPageProps> = ({
           <div className="flex items-center gap-2">
             {messages.length > 0 && (
               <div className="flex items-center gap-1.5">
+                <button
+                  onClick={handleClearChat}
+                  disabled={streaming || councilLoading}
+                  className="px-2 py-1 bg-navy-800 hover:bg-rose-950/60 text-slate-300 hover:text-rose-300 rounded border border-slate-700/60 hover:border-rose-500/40 flex items-center gap-1 text-[11px] transition-all shadow-xs disabled:opacity-40"
+                  title="Clear Conversation History"
+                >
+                  <Trash2 size={11} /> Clear Chat
+                </button>
                 <button
                   onClick={exportAsMarkdown}
                   className="px-2 py-1 bg-navy-800 hover:bg-slate-800 text-slate-300 hover:text-white rounded border border-slate-700/60 flex items-center gap-1 text-[11px] transition-all shadow-xs"
@@ -690,7 +712,18 @@ export const ChatPage: React.FC<ChatPageProps> = ({
                       />
                     )}
 
-                    {renderMessageContent(m.content)}
+                    {!isUser && m.meta?.streaming && !m.content ? (
+                      <div className="flex items-center gap-2 text-xs text-slate-300 py-0.5">
+                        <span className="inline-flex gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-brand-cyan animate-bounce" style={{ animationDelay: "0ms" }} />
+                          <span className="w-1.5 h-1.5 rounded-full bg-brand-cyan animate-bounce" style={{ animationDelay: "150ms" }} />
+                          <span className="w-1.5 h-1.5 rounded-full bg-brand-cyan animate-bounce" style={{ animationDelay: "300ms" }} />
+                        </span>
+                        <span className="text-slate-400">NeuroPilot is thinking...</span>
+                      </div>
+                    ) : (
+                      renderMessageContent(m.content)
+                    )}
 
                     {/* Sources Expander */}
                     {sources.length > 0 && (

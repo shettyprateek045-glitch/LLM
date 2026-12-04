@@ -80,6 +80,18 @@ def delete_session(session_id: str, current_user: User = Depends(get_current_use
     return {"message": "Session deleted successfully"}
 
 
+@router.delete("/sessions/{session_id}/messages")
+def clear_session_messages(session_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Clear all messages in a conversation session while keeping the session intact."""
+    s = db.query(ChatSession).filter(ChatSession.id == session_id, ChatSession.user_id == current_user.id).first()
+    if not s:
+        raise HTTPException(status_code=404, detail="Session not found")
+    db.query(Message).filter(Message.session_id == s.id, Message.user_id == current_user.id).delete()
+    s.updated_at = datetime.datetime.utcnow()
+    db.commit()
+    return {"message": "Conversation history cleared successfully", "session_id": s.id}
+
+
 @router.post("/send")
 def send_chat_message(
     req: ChatMessageRequest,
@@ -136,7 +148,14 @@ def send_chat_message(
     if session and req.persona:
         session.persona = req.persona
     persona_text = settings.PERSONA_PROMPTS.get(persona_key, settings.PERSONA_PROMPTS.get("default", ""))
-    system_prompt = f"CRITICAL PERSONA DIRECTIVE:\n{persona_text}\nYou are operating in NeuroPilot. You MUST strictly adopt and maintain this persona voice throughout your entire response."
+    system_prompt = (
+        f"CRITICAL PERSONA DIRECTIVE:\n{persona_text}\n"
+        "You are operating in NeuroPilot. You MUST strictly adopt and maintain this persona voice throughout your entire response.\n\n"
+        "GROUNDING & HONESTY RULES:\n"
+        "- Answer user questions clearly, accurately, and concisely. Use previous conversation messages to understand follow-up context.\n"
+        "- Do NOT make up facts, citations, or capabilities.\n"
+        "- You do NOT have direct access to the user's personal computer files, private folders, or live external sensors/real-time weather unless documents are explicitly uploaded to the Knowledge Base or attached in chat. When asked about personal files or live unavailable data, clearly explain your actual access limitations."
+    )
 
     # Language Directive
     lang_map = {

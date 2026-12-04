@@ -76,7 +76,13 @@ def test_chat_session_lifecycle(auth_headers):
     assert res_list.status_code == 200
     assert any(s["id"] == s_id for s in res_list.json())
 
-    # 3. Delete session
+    # 3. Clear session messages & verify empty message rejection
+    res_clear = client.delete(f"/api/chat/sessions/{s_id}/messages", headers=auth_headers)
+    assert res_clear.status_code == 200
+    res_empty = client.post("/api/chat/send", json={"session_id": s_id, "message": "   "}, headers=auth_headers)
+    assert res_empty.status_code == 400
+
+    # 4. Delete session
     res_del = client.delete(f"/api/chat/sessions/{s_id}", headers=auth_headers)
     assert res_del.status_code == 200
 
