@@ -80,7 +80,7 @@ function prefetchWorkspaceModules() {
 export function App() {
   const [currentTab, setCurrentTab] = useState("dashboard");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [theme, setTheme] = useState("dark");
+  const [theme, setTheme] = useState("light");
   const [user, setUser] = useState<any | null>(() => readCachedUser());
   const [isAuthOpen, setIsAuthOpen] = useState(false);
 
@@ -278,7 +278,7 @@ export function App() {
 
   if (!user) {
     return (
-      <div className="min-h-screen w-full bg-gradient-to-br from-purple-50 via-purple-100/50 to-indigo-50">
+      <div className="theme-light-blue min-h-screen w-full bg-gradient-to-br from-sky-100 via-sky-200/70 to-cyan-50">
         <OverviewPage
           onOpenAuth={() => setIsAuthOpen(true)}
           onEnterGuest={handleEnterGuest}
@@ -296,7 +296,7 @@ export function App() {
   }
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-navy-950 text-slate-100">
+    <div className={`${theme === "dark" ? "theme-dark" : "theme-light-blue"} flex h-screen w-screen overflow-hidden bg-navy-950 text-slate-900`}>
       <Sidebar
         currentTab={currentTab}
         setCurrentTab={setCurrentTab}
@@ -309,7 +309,7 @@ export function App() {
         toggleTheme={toggleTheme}
       />
 
-      <div className="flex-1 flex flex-col overflow-hidden">
+      <div className="flex-1 flex flex-col overflow-hidden min-w-0">
         <Header
           title={pageTitles[currentTab] || "NeuroPilot Workspace"}
           selectedModel={selectedModel}

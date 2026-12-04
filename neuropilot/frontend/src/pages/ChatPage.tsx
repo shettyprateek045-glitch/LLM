@@ -552,6 +552,53 @@ export const ChatPage: React.FC<ChatPageProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const formatMarkdownSegment = (segment: string, keyPrefix: number) => {
+    const blocks = segment.split(/(```[\s\S]*?```)/g);
+    return blocks.map((block, bIdx) => {
+      if (block.startsWith("```") && block.endsWith("```")) {
+        const inner = block.replace(/^```[a-zA-Z0-9_-]*\n?/, "").replace(/\n?```$/, "");
+        return (
+          <pre
+            key={`${keyPrefix}-b-${bIdx}`}
+            className="my-2 p-3 rounded-lg bg-navy-950 border border-slate-700/80 text-xs font-mono overflow-x-auto"
+          >
+            <code>{inner}</code>
+          </pre>
+        );
+      }
+      const lines = block.split("\n");
+      return (
+        <div key={`${keyPrefix}-t-${bIdx}`} className="whitespace-pre-wrap space-y-1">
+          {lines.map((line, lIdx) => {
+            const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
+            const target = headingMatch ? headingMatch[2] : line;
+            const tokens = target.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((tok, tIdx) => {
+              if (tok.startsWith("**") && tok.endsWith("**")) {
+                return <strong key={tIdx} className="font-semibold">{tok.slice(2, -2)}</strong>;
+              }
+              if (tok.startsWith("`") && tok.endsWith("`")) {
+                return (
+                  <code key={tIdx} className="px-1 py-0.5 rounded bg-navy-950/80 border border-slate-700/50 text-xs font-mono">
+                    {tok.slice(1, -1)}
+                  </code>
+                );
+              }
+              return tok;
+            });
+            if (headingMatch) {
+              return (
+                <div key={lIdx} className="font-bold text-sm pt-1">
+                  {tokens}
+                </div>
+              );
+            }
+            return <div key={lIdx}>{tokens.length ? tokens : "\u00A0"}</div>;
+          })}
+        </div>
+      );
+    });
+  };
+
   const renderMessageContent = (text: string) => {
     if (!text) return null;
 
@@ -574,7 +621,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
     }
 
     if (parts.length === 0) {
-      return <div className="whitespace-pre-wrap">{text}</div>;
+      return <div className="space-y-1">{formatMarkdownSegment(text, 0)}</div>;
     }
 
     return (
@@ -583,8 +630,8 @@ export const ChatPage: React.FC<ChatPageProps> = ({
           p.type === "chart" ? (
             <InteractiveChart key={i} rawJson={p.content.trim()} />
           ) : (
-            <div key={i} className="whitespace-pre-wrap">
-              {p.content}
+            <div key={i} className="space-y-1">
+              {formatMarkdownSegment(p.content, i)}
             </div>
           )
         )}
@@ -622,9 +669,9 @@ export const ChatPage: React.FC<ChatPageProps> = ({
   };
 
   return (
-    <div className="flex-1 flex overflow-hidden">
+    <div className="flex-1 flex overflow-hidden min-w-0">
       {/* Session List Sidebar */}
-      <div className="w-60 bg-navy-950 border-r border-slate-800 p-3 flex flex-col justify-between hidden md:flex">
+      <div className="w-56 shrink-0 bg-navy-950 border-r border-slate-800 p-3 flex-col justify-between hidden lg:flex">
         <div className="space-y-2">
           <button
             onClick={createNewSession}
@@ -654,9 +701,9 @@ export const ChatPage: React.FC<ChatPageProps> = ({
       </div>
 
       {/* Main Chat Canvas */}
-      <div className="flex-1 flex flex-col bg-navy-900 relative">
+      <div className="flex-1 flex flex-col bg-navy-900 relative min-w-0">
         {/* Top Chat Action Bar */}
-        <div className="h-10 px-4 border-b border-slate-800/80 bg-navy-950/40 flex items-center justify-between text-xs text-slate-400 shrink-0 relative">
+        <div className="min-h-10 py-1.5 px-4 border-b border-slate-800/80 bg-navy-950/40 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 shrink-0 relative">
           <div className="flex items-center gap-2 min-w-0">
             <span className="font-medium text-slate-200 truncate">
               {sessions.find((s) => s.id === sessionId)?.title || "Workspace Session"}

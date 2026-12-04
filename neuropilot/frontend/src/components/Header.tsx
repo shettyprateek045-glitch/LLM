@@ -35,9 +35,9 @@ export const Header: React.FC<HeaderProps> = ({
   ];
 
   return (
-    <header className="h-16 bg-navy-900 border-b border-slate-800 px-6 flex items-center justify-between z-20">
-      <div className="flex items-center gap-3 min-w-0">
-        <h1 className="text-base md:text-lg font-semibold text-white tracking-wide truncate">{title}</h1>
+    <header className="min-h-16 py-2 bg-navy-900 border-b border-slate-800 px-4 lg:px-6 flex items-center justify-between gap-3 z-20">
+      <div className="flex items-center gap-2.5 min-w-[140px] flex-1">
+        <h1 className="text-sm md:text-base lg:text-lg font-semibold text-white tracking-wide truncate">{title}</h1>
         {isTemporary && (
           <span className="px-2 py-0.5 text-[11px] font-medium bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded-full flex items-center gap-1 shrink-0">
             <Shield size={12} /> Temporary Mode
@@ -45,15 +45,15 @@ export const Header: React.FC<HeaderProps> = ({
         )}
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-2 flex-wrap justify-end">
         {/* Persona Selector Dropdown */}
         {setSelectedPersona && (
-          <div className="flex items-center gap-1.5 bg-navy-800/80 border border-slate-700/60 rounded-lg px-2.5 py-1.5 shadow-sm">
-            <span className="text-xs text-slate-400 font-medium">Persona:</span>
+          <div className="flex items-center gap-1.5 bg-navy-800/80 border border-slate-700/60 rounded-lg px-2 py-1.5 shadow-sm">
+            <span className="hidden xl:inline text-xs text-slate-400 font-medium">Persona:</span>
             <select
               value={selectedPersona}
               onChange={(e) => setSelectedPersona(e.target.value)}
-              className="bg-transparent text-xs text-brand-cyan font-semibold focus:outline-none cursor-pointer pr-1"
+              className="bg-transparent text-xs text-brand-cyan font-semibold focus:outline-none cursor-pointer pr-1 max-w-[130px] lg:max-w-none"
             >
               {personas.map((p) => (
                 <option key={p.id} value={p.id} className="bg-navy-900 text-white font-normal">
@@ -65,12 +65,12 @@ export const Header: React.FC<HeaderProps> = ({
         )}
 
         {/* Model Selector Dropdown with Badges */}
-        <div className="flex items-center gap-2 bg-navy-800 border border-slate-700/60 rounded-lg px-3 py-1.5 shadow-sm">
+        <div className="flex items-center gap-2 bg-navy-800 border border-slate-700/60 rounded-lg px-2.5 py-1.5 shadow-sm">
           <Sparkles size={14} className="text-brand-cyan shrink-0" />
           <select
             value={selectedModel}
             onChange={(e) => setSelectedModel(e.target.value)}
-            className="bg-transparent text-xs text-slate-200 font-medium focus:outline-none cursor-pointer pr-2"
+            className="bg-transparent text-xs text-slate-200 font-medium focus:outline-none cursor-pointer pr-1 max-w-[140px] lg:max-w-none"
           >
             {Object.keys(modelsCatalog).map((mKey) => (
               <option key={mKey} value={mKey} className="bg-navy-900 text-white">

@@ -5,152 +5,8 @@ interface OverviewPageProps {
   onEnterGuest: () => void;
 }
 
-const NEUROPILOT_TAG_CHIPS = [
-  "ALL",
-  "GEMINI 3.5",
-  "HYBRID RAG",
-  "VOICE 10L",
-  "AGENTS",
-  "PRIVACY",
-  "CINESAGE",
-  "DIFF MATRIX",
-  "CHARTS",
-  "COUNCIL",
-];
-
-interface NeuroPilotCard {
-  id: string;
-  title: string;
-  desc: string;
-  tag: string;
-  accent: string;
-  badge: string;
-  rows: Array<{ label: string; value: string; tone?: string }>;
-}
-
-const NEUROPILOT_CARDS: NeuroPilotCard[] = [
-  {
-    id: "gemini",
-    title: "GEMINI 3.5 / FAILOVER",
-    desc: "SSE streaming / 503 + 429 auto-fallback",
-    tag: "GEMINI 3.5",
-    accent: "#38bdf8",
-    badge: "STREAMING ENGINE",
-    rows: [
-      { label: "PRIMARY", value: "gemini-3.5-flash-lite", tone: "#38bdf8" },
-      { label: "FAILOVER", value: "3.5-flash -> 3.1-lite", tone: "#34d399" },
-      { label: "ROUTER", value: "9-Intent Classifier", tone: "#c084fc" },
-    ],
-  },
-  {
-    id: "rag",
-    title: "HYBRID RAG / RRF",
-    desc: "Reciprocal rank fusion / ChromaDB + BM25",
-    tag: "HYBRID RAG",
-    accent: "#22d3ee",
-    badge: "VECTOR + LEXICAL",
-    rows: [
-      { label: "DENSE", value: "ChromaDB Embeddings", tone: "#22d3ee" },
-      { label: "SPARSE", value: "BM25 Keyword Index", tone: "#a78bfa" },
-      { label: "FUSION", value: "RRF(d) = Sum 1/(60+r)", tone: "#34d399" },
-    ],
-  },
-  {
-    id: "privacy",
-    title: "PRIVACY SHIELD / MASK",
-    desc: "Ephemeral PII tokenization / Aadhaar + PAN",
-    tag: "PRIVACY",
-    accent: "#a855f7",
-    badge: "IN-MEMORY VAULT",
-    rows: [
-      { label: "DETECT", value: "Email · Phone · Aadhaar · PAN", tone: "#f472b6" },
-      { label: "MASK", value: "<AADHAAR_1> <EMAIL_1>", tone: "#c084fc" },
-      { label: "RESTORE", value: "Ephemeral Local Unmask", tone: "#34d399" },
-    ],
-  },
-  {
-    id: "agents",
-    title: "LANGGRAPH SWARM / NODES",
-    desc: "5-agent state graph / autonomous pipeline",
-    tag: "AGENTS",
-    accent: "#818cf8",
-    badge: "STATE GRAPH SSE",
-    rows: [
-      { label: "PLAN", value: "Coordinator -> Researcher", tone: "#818cf8" },
-      { label: "BUILD", value: "Analyst -> Coder", tone: "#38bdf8" },
-      { label: "AUDIT", value: "Verifier Claim Check", tone: "#34d399" },
-    ],
-  },
-  {
-    id: "voice",
-    title: "VOICE 10L / MULTILINGUAL",
-    desc: "10-language speech input + gTTS readout",
-    tag: "VOICE 10L",
-    accent: "#f472b6",
-    badge: "SPEECH + TTS",
-    rows: [
-      { label: "INPUT", value: "EN · HI · KN · ES · FR · DE", tone: "#f472b6" },
-      { label: "MORE", value: "JA · ZH · AR Speech-to-Text", tone: "#38bdf8" },
-      { label: "OUTPUT", value: "/api/chat/tts Auto-Read", tone: "#34d399" },
-    ],
-  },
-  {
-    id: "cinesage",
-    title: "CINESAGE / SCHEMA PARSER",
-    desc: "Structured JSON extractor / Pydantic schemas",
-    tag: "CINESAGE",
-    accent: "#34d399",
-    badge: "STRUCTURED JSON",
-    rows: [
-      { label: "MEDIA", value: "CineSage Movie Metadata", tone: "#34d399" },
-      { label: "CORP", value: "Resume · Invoice · Meeting", tone: "#38bdf8" },
-      { label: "ROUTE", value: "/api/research/extract-schema", tone: "#a78bfa" },
-    ],
-  },
-  {
-    id: "diff",
-    title: "DIFF MATRIX / COMPARE",
-    desc: "Cross-doc synthesis / conflict matrix",
-    tag: "DIFF MATRIX",
-    accent: "#fbbf24",
-    badge: "DOCUMENT AUDIT",
-    rows: [
-      { label: "INPUT", value: "Doc A vs Doc B Chunks", tone: "#fbbf24" },
-      { label: "OUTPUT", value: "Agreements & Divergences", tone: "#38bdf8" },
-      { label: "ROUTE", value: "/api/knowledge/compare", tone: "#34d399" },
-    ],
-  },
-  {
-    id: "charts",
-    title: "CHARTS & TELEMETRY / INR",
-    desc: "Interactive json:chart + SQLite cost meter",
-    tag: "CHARTS",
-    accent: "#2dd4bf",
-    badge: "LIVE METRICS",
-    rows: [
-      { label: "VISUAL", value: "Bar · Line · Pie SVG Charts", tone: "#2dd4bf" },
-      { label: "COST", value: "Token & INR Cost Tracker", tone: "#34d399" },
-      { label: "SANDBOX", value: "Python Subprocess Runner", tone: "#fbbf24" },
-    ],
-  },
-  {
-    id: "council",
-    title: "MODEL COUNCIL / JUDGE",
-    desc: "Concurrent multi-LLM consensus synthesis",
-    tag: "COUNCIL",
-    accent: "#c084fc",
-    badge: "MULTI-LLM JUDGE",
-    rows: [
-      { label: "QUERY", value: "Parallel Multi-Model Runs", tone: "#c084fc" },
-      { label: "JUDGE", value: "Agreement & Nuance Audit", tone: "#38bdf8" },
-      { label: "ROUTE", value: "/api/chat/council", tone: "#34d399" },
-    ],
-  },
-];
-
 export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterGuest }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [activeChip, setActiveChip] = useState("ALL");
 
   useEffect(() => {
     // Set title and meta tailored to NeuroPilot
@@ -195,14 +51,14 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
       const simSize = isMobile ? 96 : 192;
       const pointCount = simSize * simSize;
 
-      // Renderer
+      // Renderer (Light Sky-Blue canvas)
       renderer = new THREE.WebGLRenderer({
         canvas,
         antialias: false,
-        alpha: false,
+        alpha: true,
         powerPreference: "high-performance",
       });
-      renderer.setClearColor(0x000000, 1.0);
+      renderer.setClearColor(0xe0f2fe, 0.0);
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(window.innerWidth, window.innerHeight);
 
@@ -558,23 +414,19 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
 
           void main() {
             vec2 coord = gl_PointCoord - 0.5;
-            if (length(coord) > 0.5) discard;
+            float dist = length(coord);
+            if (dist > 0.5) discard;
             if (vScale < 0.1) discard;
 
-            vec3 grey = vec3(mix(0.0, 0.2, vRandom.x));
-            vec3 lavender = vec3(0.6, 0.45, 1.0);
-            vec3 baseCol = mix(grey, lavender, pow(vRandom.z, 100.0));
+            vec3 iceBlue = vec3(0.25, 0.68, 0.96);
+            vec3 skyBlue = vec3(0.01, 0.48, 0.85);
+            vec3 baseCol = mix(iceBlue, skyBlue, clamp(pow(vRandom.z, 18.0) + 0.3 * vRandom.x, 0.0, 1.0));
 
-            float sparkle = 0.5 + (0.4 + sin(time * 4.0 + vRandom.y * 20.0)) * pow(vRandom.z, 10.0) * 2.5;
+            float sparkle = 0.85 + (0.2 + 0.2 * sin(time * 3.0 + vRandom.y * 20.0)) * pow(vRandom.z, 6.0);
             baseCol *= sparkle;
 
-            float angle = sin(time + vRandom.z * 20.0) * 0.5 + 1.0;
-            mat2 rot = mat2(cos(angle), -sin(angle), sin(angle), cos(angle));
-            vec2 matcapUV = rot * coord + 0.5;
-            vec3 matcapCol = texture2D(matcap, matcapUV).rgb;
-
-            vec3 col = blendSoftLight(baseCol, matcapCol) * 0.8 + blendOverlay(baseCol, matcapCol) * 0.2;
-            gl_FragColor = vec4(col, 1.0);
+            float alpha = smoothstep(0.5, 0.08, dist) * 0.72;
+            gl_FragColor = vec4(baseCol, alpha);
           }
         `,
         uniforms: {
@@ -584,7 +436,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
           matcap: { value: matcapTexture },
         },
         transparent: true,
-        blending: THREE.AdditiveBlending,
+        blending: THREE.NormalBlending,
         depthTest: true,
         depthWrite: false,
       });
@@ -775,21 +627,16 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
     };
   }, []);
 
-  const filteredCards =
-    activeChip === "ALL"
-      ? NEUROPILOT_CARDS
-      : NEUROPILOT_CARDS.filter((c) => c.tag === activeChip || activeChip === "ALL");
-
   return (
     <div
       style={{
         width: "100vw",
         height: "100vh",
         overflow: "hidden",
-        backgroundColor: "#000000",
+        background: "linear-gradient(135deg, #e0f2fe 0%, #bae6fd 55%, #eef8ff 100%)",
         position: "relative",
         fontFamily: '"SF Mono", "Menlo", "Consolas", "Liberation Mono", monospace',
-        color: "#dddddd",
+        color: "#0f172a",
         fontSize: "13px",
         lineHeight: 1.35,
         letterSpacing: "0.02em",
@@ -799,21 +646,18 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
     >
       <style>{`
         :root {
-          --accent: #aa88ff;
-          --text: #dddddd;
-          --muted: #8a8a8a;
-          --chip: #1c1c1c;
-          --line: #2a2a2a;
+          --accent: #0284c7;
+          --text: #0f172a;
+          --muted: #334155;
+          --chip: #bae6fd;
+          --line: rgba(14, 165, 233, 0.3);
         }
         body, html {
-          background-color: #000;
+          background-color: #e0f2fe;
           height: 100%;
           overflow: hidden;
           margin: 0;
           padding: 0;
-        }
-        .ui-text-blend {
-          mix-blend-mode: plus-lighter;
         }
         .hide-scrollbar::-webkit-scrollbar {
           display: none;
@@ -826,35 +670,26 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
           display: block;
           text-decoration: underline;
           margin: 4px 0;
-          color: #dddddd;
-          transition: opacity 300ms ease;
+          color: #0284c7;
+          transition: opacity 200ms ease;
           pointer-events: auto;
           cursor: pointer;
         }
         .axon-link:hover {
-          opacity: 0.7;
-        }
-        .card-thumb video {
-          width: 100%;
-          height: 100%;
-          object-fit: cover;
-          display: block;
+          opacity: 0.75;
         }
         @media (max-width: 1100px) {
           .axon-about {
             right: 24px !important;
-            width: 320px !important;
+            width: 360px !important;
           }
         }
         @media (max-width: 760px) {
-          .axon-tags, .axon-list {
-            display: none !important;
-          }
           .axon-about {
-            left: 24px !important;
-            right: 24px !important;
-            bottom: 24px !important;
-            top: auto !important;
+            left: 20px !important;
+            right: 20px !important;
+            top: 96px !important;
+            bottom: 20px !important;
             transform: none !important;
             width: auto !important;
             text-align: left !important;
@@ -880,7 +715,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
         }}
       />
 
-      {/* Layer 2: Thin Monospace UI Layer */}
+      {/* Layer 2: Clean Light-Blue Monospace UI Layer */}
       <div
         className="ui"
         style={{
@@ -892,7 +727,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
       >
         {/* Brand: Top 24 Left 24 */}
         <div
-          className="brand ui-text-blend"
+          className="brand"
           style={{
             position: "absolute",
             top: "24px",
@@ -906,16 +741,16 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
           onClick={onEnterGuest}
           title="Click to launch NeuroPilot Instant Workspace"
         >
-          {/* 40x40 SVG mark: 18.5px radius circle stroke white 1.6 + 8-point star polygon */}
+          {/* 40x40 SVG mark */}
           <svg width="40" height="40" viewBox="0 0 40 40" fill="none">
-            <circle cx="20" cy="20" r="18.5" stroke="#ffffff" strokeWidth="1.6" />
+            <circle cx="20" cy="20" r="18.5" stroke="#0284c7" strokeWidth="1.8" />
             <polygon
               points="20,6 23.5,15.5 33,12 25.5,18.5 34,24 24,24.5 24,34 18.5,25.5 12,33 15.5,23.5 6,20 15.5,16.5 12,7 18.5,14.5"
-              fill="#ffffff"
+              fill="#0284c7"
             />
           </svg>
           <div>
-            <div style={{ fontSize: "20px", fontWeight: "bold", color: "#ffffff", letterSpacing: "0.05em" }}>
+            <div style={{ fontSize: "20px", fontWeight: "bold", color: "#0c4a6e", letterSpacing: "0.05em" }}>
               NEUROPILOT
             </div>
             <div style={{ fontSize: "11px", color: "var(--muted)", marginTop: "2px" }}>
@@ -924,7 +759,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
           </div>
         </div>
 
-        {/* Top Right Action Area: LOGIN Button + Counter */}
+        {/* Top Right Action Area: LOGIN Button */}
         <div
           style={{
             position: "absolute",
@@ -940,236 +775,63 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
           <button
             onClick={onOpenAuth}
             style={{
-              background: "transparent",
+              background: "rgba(255, 255, 255, 0.72)",
               border: "1px solid var(--accent)",
               color: "var(--accent)",
               padding: "9px 18px",
               fontSize: "12px",
               fontWeight: "bold",
               letterSpacing: "0.08em",
-              borderRadius: "2px",
+              borderRadius: "4px",
               cursor: "pointer",
               fontFamily: "inherit",
               textTransform: "uppercase",
-              transition: "all 250ms ease",
+              transition: "all 200ms ease",
               pointerEvents: "auto",
             }}
             onMouseEnter={(e) => {
               e.currentTarget.style.background = "var(--accent)";
-              e.currentTarget.style.color = "#000000";
+              e.currentTarget.style.color = "#ffffff";
             }}
             onMouseLeave={(e) => {
-              e.currentTarget.style.background = "transparent";
+              e.currentTarget.style.background = "rgba(255, 255, 255, 0.72)";
               e.currentTarget.style.color = "var(--accent)";
             }}
             title="Sign in / Register"
           >
             LOGIN
           </button>
-
-          <div
-            className="counter"
-            style={{
-              width: "44px",
-              height: "44px",
-              borderRadius: "50%",
-              border: "1px solid var(--line)",
-              backgroundColor: "#0a0a0a",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              fontSize: "13px",
-              fontWeight: "bold",
-              color: "#ffffff",
-              cursor: "pointer",
-            }}
-            onClick={onOpenAuth}
-            title="Sign in / Register Account"
-          >
-            09
-          </div>
         </div>
 
-        {/* Tags: Top 120 Left 24 Width 320 */}
-        <div
-          className="tags axon-tags"
-          style={{
-            position: "absolute",
-            top: "120px",
-            left: "24px",
-            width: "320px",
-            display: "flex",
-            flexWrap: "wrap",
-            gap: "6px",
-            pointerEvents: "auto",
-          }}
-        >
-          {NEUROPILOT_TAG_CHIPS.map((chip) => {
-            const isActive = activeChip === chip;
-            return (
-              <button
-                key={chip}
-                onClick={() => setActiveChip(chip)}
-                style={{
-                  background: isActive ? "#e6e6e6" : "var(--chip)",
-                  color: isActive ? "#000000" : "#cfcfcf",
-                  padding: "5px 9px",
-                  fontSize: "11px",
-                  border: "none",
-                  cursor: "pointer",
-                  fontFamily: "inherit",
-                  textTransform: "uppercase",
-                  letterSpacing: "0.02em",
-                  borderRadius: "2px",
-                  transition: "background 200ms ease, color 200ms ease",
-                }}
-              >
-                {chip}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Card List: Top 250 Left 24 Bottom 0 Width 320 */}
-        <div
-          className="list axon-list hide-scrollbar"
-          style={{
-            position: "absolute",
-            top: "250px",
-            left: "24px",
-            bottom: "0px",
-            width: "320px",
-            overflowY: "auto",
-            pointerEvents: "auto",
-            paddingBottom: "40px",
-          }}
-        >
-          {filteredCards.map((card) => (
-            <div
-              key={card.id}
-              className="card"
-              onClick={onEnterGuest}
-              title={`Launch NeuroPilot Workspace — ${card.title}`}
-              style={{
-                padding: "18px 0",
-                borderTop: "1px solid var(--line)",
-                cursor: "pointer",
-              }}
-            >
-              <div
-                className="thumb card-thumb"
-                style={{
-                  height: "152px",
-                  borderRadius: "4px",
-                  background: "linear-gradient(145deg, rgba(11,15,28,0.95) 0%, rgba(18,22,38,0.92) 100%)",
-                  border: `1px solid ${card.accent}44`,
-                  padding: "12px",
-                  display: "flex",
-                  flexDirection: "column",
-                  justifyContent: "space-between",
-                  boxSizing: "border-box",
-                  overflow: "hidden",
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                  <span
-                    style={{
-                      fontSize: "9px",
-                      fontWeight: "bold",
-                      color: card.accent,
-                      border: `1px solid ${card.accent}66`,
-                      background: `${card.accent}18`,
-                      padding: "2px 6px",
-                      borderRadius: "2px",
-                      letterSpacing: "0.06em",
-                    }}
-                  >
-                    {card.badge}
-                  </span>
-                  <span style={{ fontSize: "9px", color: "#64748b" }}>NEUROPILOT // V2</span>
-                </div>
-
-                <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                  {card.rows.map((r, rIdx) => (
-                    <div
-                      key={rIdx}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        background: "rgba(255,255,255,0.03)",
-                        border: "1px solid rgba(255,255,255,0.06)",
-                        borderRadius: "3px",
-                        padding: "4px 8px",
-                        fontSize: "10px",
-                      }}
-                    >
-                      <span style={{ color: "#94a3b8" }}>{r.label}</span>
-                      <span style={{ color: r.tone || "#e2e8f0", fontWeight: "bold", textTransform: "none" }}>
-                        {r.value}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <div
-                className="meta"
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  gap: "16px",
-                  marginTop: "10px",
-                  fontSize: "12px",
-                }}
-              >
-                <div
-                  style={{
-                    color: "#ffffff",
-                    whiteSpace: "pre-line",
-                  }}
-                >
-                  {card.title}
-                </div>
-                <div
-                  style={{
-                    color: "var(--muted)",
-                    textAlign: "right",
-                    whiteSpace: "pre-line",
-                  }}
-                >
-                  {card.desc}
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {/* Text column: Right 48 Top 92px Width 410 */}
+        {/* Clean Frosted Overview & Launch Column */}
         <div
           className="about axon-about hide-scrollbar"
           style={{
             position: "absolute",
             right: "48px",
-            top: "92px",
-            maxHeight: "calc(100vh - 116px)",
+            top: "50%",
+            transform: "translateY(-50%)",
+            maxHeight: "calc(100vh - 108px)",
             overflowY: "auto",
-            width: "410px",
+            width: "430px",
             pointerEvents: "auto",
-            background: "rgba(7, 9, 18, 0.84)",
-            backdropFilter: "blur(10px)",
-            border: "1px solid rgba(170, 136, 255, 0.24)",
-            borderRadius: "6px",
-            padding: "22px",
+            background: "rgba(255, 255, 255, 0.86)",
+            backdropFilter: "blur(12px)",
+            border: "1px solid rgba(56, 189, 248, 0.45)",
+            boxShadow: "0 18px 46px rgba(2, 132, 199, 0.14)",
+            borderRadius: "8px",
+            padding: "20px",
             boxSizing: "border-box",
+            fontSize: "12px",
           }}
         >
           {/* [info] */}
-          <div style={{ marginBottom: "1.6em" }}>
+          <div style={{ marginBottom: "1.0em" }}>
             <h2
               style={{
-                fontSize: "13px",
+                fontSize: "12px",
                 color: "var(--accent)",
-                marginBottom: "0.7em",
+                marginBottom: "0.45em",
                 fontWeight: "bold",
               }}
             >
@@ -1178,7 +840,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
             <p
               style={{
                 textAlign: "left",
-                marginBottom: "0.6em",
+                marginBottom: "0.4em",
                 color: "var(--text)",
               }}
             >
@@ -1187,12 +849,12 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
           </div>
 
           {/* [aims] */}
-          <div style={{ marginBottom: "1.6em" }}>
+          <div style={{ marginBottom: "1.0em" }}>
             <h2
               style={{
-                fontSize: "13px",
+                fontSize: "12px",
                 color: "var(--accent)",
-                marginBottom: "0.7em",
+                marginBottom: "0.45em",
                 fontWeight: "bold",
               }}
             >
@@ -1201,7 +863,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
             <p
               style={{
                 textAlign: "left",
-                marginBottom: "0.7em",
+                marginBottom: "0.45em",
                 color: "var(--text)",
               }}
             >
@@ -1219,12 +881,12 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
           </div>
 
           {/* [exploring] */}
-          <div style={{ marginBottom: "1.6em" }}>
+          <div style={{ marginBottom: "1.0em" }}>
             <h2
               style={{
-                fontSize: "13px",
+                fontSize: "12px",
                 color: "var(--accent)",
-                marginBottom: "0.7em",
+                marginBottom: "0.45em",
                 fontWeight: "bold",
               }}
             >
@@ -1236,7 +898,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
                 padding: 0,
                 margin: 0,
                 color: "var(--text)",
-                lineHeight: "1.65",
+                lineHeight: "1.55",
               }}
             >
               <li>• Hybrid RAG (ChromaDB + BM25 RRF) &amp; Diff Matrix</li>
@@ -1250,9 +912,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
           <div style={{ marginBottom: "0em", pointerEvents: "auto" }}>
             <h2
               style={{
-                fontSize: "13px",
+                fontSize: "12px",
                 color: "var(--accent)",
-                marginBottom: "0.8em",
+                marginBottom: "0.6em",
                 fontWeight: "bold",
               }}
             >
@@ -1263,19 +925,19 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
                 onClick={onEnterGuest}
                 style={{
                   background: "var(--accent)",
-                  color: "#000000",
+                  color: "#ffffff",
                   fontWeight: "bold",
                   padding: "10px 18px",
                   fontSize: "11px",
                   letterSpacing: "0.08em",
                   border: "none",
-                  borderRadius: "2px",
+                  borderRadius: "4px",
                   cursor: "pointer",
                   fontFamily: "inherit",
                   textTransform: "uppercase",
                   transition: "opacity 200ms ease",
                 }}
-                onMouseEnter={(e) => (e.currentTarget.style.opacity = "0.85")}
+                onMouseEnter={(e) => (e.currentTarget.style.opacity = "0.88")}
                 onMouseLeave={(e) => (e.currentTarget.style.opacity = "1.0")}
                 title="Enter NeuroPilot Demo Workspace"
               >
@@ -1284,14 +946,14 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
               <button
                 onClick={onOpenAuth}
                 style={{
-                  background: "transparent",
-                  color: "#ffffff",
+                  background: "rgba(224, 242, 254, 0.7)",
+                  color: "#0c4a6e",
                   fontWeight: "bold",
                   padding: "10px 16px",
                   fontSize: "11px",
                   letterSpacing: "0.08em",
-                  border: "1px solid rgba(255,255,255,0.28)",
-                  borderRadius: "2px",
+                  border: "1px solid rgba(2, 132, 199, 0.45)",
+                  borderRadius: "4px",
                   cursor: "pointer",
                   fontFamily: "inherit",
                   textTransform: "uppercase",
@@ -1303,7 +965,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
               </button>
             </div>
             <div style={{ fontSize: "11px", color: "var(--muted)" }}>
-              FASTAPI :8000 · REACT VITE :5173 · 09 MODULES READY
+              FASTAPI :8000 · REACT VITE :5173 · LIGHT BLUE EDITION
             </div>
           </div>
         </div>

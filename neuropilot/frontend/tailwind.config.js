@@ -9,16 +9,16 @@ export default {
     extend: {
       colors: {
         navy: {
-          950: "#070b14",
-          900: "#0B1120",
-          800: "#111827",
-          700: "#1e293b",
-          600: "#334155",
+          950: "#e0f2fe",
+          900: "#f0f9ff",
+          800: "#dbeafe",
+          700: "#bae6fd",
+          600: "#7dd3fc",
         },
         brand: {
-          blue: "#3b82f6",
-          cyan: "#06b6d4",
-          violet: "#8b5cf6",
+          blue: "#0284c7",
+          cyan: "#0ea5e9",
+          violet: "#38bdf8",
         }
       }
     },
