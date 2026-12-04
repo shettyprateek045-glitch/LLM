@@ -192,7 +192,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
 
       const canvas = canvasRef.current;
       const isMobile = window.innerWidth <= 768;
-      const simSize = isMobile ? 128 : 512;
+      const simSize = isMobile ? 96 : 192;
       const pointCount = simSize * simSize;
 
       // Renderer
@@ -234,8 +234,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
       scene.add(particleGroup);
 
       // Fluid Simulation Setup
-      const fluidSimSize = 256;
-      const fluidDyeSize = 512;
+      const fluidSimSize = 128;
+      const fluidDyeSize = 256;
       const floatType = THREE.HalfFloatType || THREE.FloatType;
 
       const createFBO = (w: number, h: number) =>
@@ -760,12 +760,18 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenAuth, onEnterG
       };
     };
 
-    const cleanupPromise = initWebGL();
+    let cleanupPromise: Promise<(() => void) | undefined> | null = null;
+    const bootTimer = requestAnimationFrame(() => {
+      if (!isDisposed) {
+        cleanupPromise = initWebGL();
+      }
+    });
 
     return () => {
       isDisposed = true;
+      cancelAnimationFrame(bootTimer);
       if (animationFrameId) cancelAnimationFrame(animationFrameId);
-      cleanupPromise.then((cleanup) => cleanup && cleanup());
+      cleanupPromise?.then((cleanup) => cleanup && cleanup());
     };
   }, []);
 

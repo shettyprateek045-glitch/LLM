@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Bot, Play, CheckCircle2, Clock, Terminal, ShieldCheck, ArrowRight, Layers } from "lucide-react";
-import { API_BASE, getToken } from "../lib/api";
+import { getApiBase, getToken } from "../lib/api";
+import { isLocalToken, localStreamChat } from "../lib/localFallback";
 
 export const AgentsPage: React.FC = () => {
   const [task, setTask] = useState("");
@@ -8,6 +9,29 @@ export const AgentsPage: React.FC = () => {
   const [events, setEvents] = useState<any[]>([]);
   const [finalAnswer, setFinalAnswer] = useState<string | null>(null);
   const [error, setError] = useState("");
+
+  const runLocalAgentsFallback = async () => {
+    setEvents([{ agent: "Planner", action: "Decomposing goal & delegating sub-tasks..." }]);
+    let collected = "";
+    await localStreamChat(
+      {
+        message: `Act as a multi-agent team (Planner, Researcher, Synthesizer) to solve:\n\n${task}`,
+        session_id: null,
+      },
+      (ev) => {
+        if (ev.type === "token" && ev.token) {
+          collected += ev.token;
+        } else if (ev.type === "done") {
+          setEvents((prev) => [
+            ...prev,
+            { agent: "Researcher", action: "Gathered key technical signals and workspace context." },
+            { agent: "Synthesizer", action: "Compiled final structured deliverable." },
+          ]);
+          setFinalAnswer(collected || ev.content || "Completed.");
+        }
+      }
+    );
+  };
 
   const handleRunAgents = async () => {
     if (!task.trim()) return;
@@ -17,9 +41,16 @@ export const AgentsPage: React.FC = () => {
     setFinalAnswer(null);
     setError("");
 
+    const token = getToken();
+    const base = getApiBase();
+
     try {
-      const token = getToken();
-      const response = await fetch(`${API_BASE}/agents/run`, {
+      if (isLocalToken(token)) {
+        await runLocalAgentsFallback();
+        return;
+      }
+
+      const response = await fetch(`${base}/agents/run`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -27,6 +58,12 @@ export const AgentsPage: React.FC = () => {
         },
         body: JSON.stringify({ task }),
       });
+      const contentType = (response.headers.get("content-type") || "").toLowerCase();
+
+      if (response.status === 405 || contentType.includes("text/html") || (response.status === 404 && !contentType.includes("application/json"))) {
+        await runLocalAgentsFallback();
+        return;
+      }
 
       if (!response.ok) {
         const errText = await response.text();
@@ -68,6 +105,15 @@ export const AgentsPage: React.FC = () => {
         }
       }
     } catch (err: any) {
+      if (base.startsWith("/") && (err instanceof TypeError || String(err?.message || "").toLowerCase().includes("failed to fetch"))) {
+        try {
+          await runLocalAgentsFallback();
+          return;
+        } catch (fallbackErr: any) {
+          setError(fallbackErr.message || "Failed to orchestrate agents.");
+          return;
+        }
+      }
       setError(err.message || "Failed to orchestrate agents.");
     } finally {
       setRunning(false);

@@ -1,6 +1,12 @@
 import React, { useState, useEffect } from "react";
-import { Settings, Shield, Key, CheckCircle, Save } from "lucide-react";
-import { apiFetch } from "../lib/api";
+import { Settings, Shield, Key, CheckCircle, Save, Globe } from "lucide-react";
+import {
+  apiFetch,
+  getApiBase,
+  getBrowserGeminiKey,
+  setBrowserGeminiKey,
+  setCustomApiBase,
+} from "../lib/api";
 
 interface SettingsPageProps {
   user: any;
@@ -12,6 +18,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ user, onUpdateUser }
   const [enablePrivacy, setEnablePrivacy] = useState(true);
   const [customNames, setCustomNames] = useState("");
   const [saved, setSaved] = useState(false);
+  const [customApiUrl, setCustomApiUrl] = useState(() => localStorage.getItem("neuropilot_api_base") || "");
+  const [browserGeminiKey, setBrowserGeminiKeyInput] = useState(() => getBrowserGeminiKey());
+  const [connectionSaved, setConnectionSaved] = useState(false);
 
   useEffect(() => {
     loadHealth();
@@ -53,6 +62,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ user, onUpdateUser }
     }
   };
 
+  const handleSaveConnection = (e: React.FormEvent) => {
+    e.preventDefault();
+    setCustomApiBase(customApiUrl);
+    setBrowserGeminiKey(browserGeminiKey);
+    setConnectionSaved(true);
+    loadHealth();
+    setTimeout(() => setConnectionSaved(false), 2500);
+  };
+
   return (
     <div className="flex-1 overflow-y-auto p-8 max-w-4xl mx-auto w-full space-y-8">
       {/* Settings Header */}
@@ -69,6 +87,60 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ user, onUpdateUser }
           </div>
         </div>
       </div>
+
+      {/* Backend URL & Browser Gemini Key (Static Host Mode) */}
+      <form
+        onSubmit={handleSaveConnection}
+        className="bg-navy-900 border border-slate-800 rounded-2xl p-6 shadow-sm space-y-4"
+      >
+        <h3 className="text-sm font-bold text-white flex items-center gap-2">
+          <Globe size={16} className="text-brand-cyan" /> Backend URL & Browser Gemini Key (Static Host Mode)
+        </h3>
+        <p className="text-xs text-slate-400">
+          Active endpoint: <code className="text-slate-200">{getApiBase()}</code>. On static hosts without a Python server, accounts and workspace data are stored locally in your browser. Optionally connect a remote FastAPI backend URL or supply a Gemini API key (stored only in your browser&apos;s <code className="text-slate-200">localStorage</code>) for live AI responses.
+        </p>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className="text-xs text-slate-300 font-medium block mb-1.5">
+              Custom FastAPI Backend URL (Optional)
+            </label>
+            <input
+              type="text"
+              value={customApiUrl}
+              onChange={(e) => setCustomApiUrl(e.target.value)}
+              placeholder="https://your-backend.example.com/api"
+              className="w-full px-3 py-2 bg-navy-950 border border-slate-700/80 rounded-xl text-xs text-white focus:border-brand-blue outline-none"
+            />
+          </div>
+          <div>
+            <label className="text-xs text-slate-300 font-medium block mb-1.5">
+              Browser Gemini API Key (BYOK, Optional)
+            </label>
+            <input
+              type="password"
+              value={browserGeminiKey}
+              onChange={(e) => setBrowserGeminiKeyInput(e.target.value)}
+              placeholder="AIza..."
+              className="w-full px-3 py-2 bg-navy-950 border border-slate-700/80 rounded-xl text-xs text-white focus:border-brand-blue outline-none"
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-3 pt-1">
+          {connectionSaved && (
+            <span className="text-xs text-emerald-400 flex items-center gap-1">
+              <CheckCircle size={14} /> Connection Settings Saved
+            </span>
+          )}
+          <button
+            type="submit"
+            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold transition-all border border-slate-700"
+          >
+            <Save size={14} /> Save Connection
+          </button>
+        </div>
+      </form>
 
       {/* AI Provider Health & Keys Status */}
       <div className="bg-navy-900 border border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">

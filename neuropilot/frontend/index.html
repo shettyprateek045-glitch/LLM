@@ -6,8 +6,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>NeuroPilot — Cognitive Workspace</title>
     <meta name="description" content="NeuroPilot is an AI research workspace featuring Gemini 3.5/3.1 failover, Hybrid RAG (ChromaDB + BM25), Privacy Shield PII redaction, and multi-agent orchestration." />
-    <!-- Three.js UMD -->
-    <script src="https://cdn.jsdelivr.net/npm/three@0.150.1/build/three.min.js"></script>
+    <!-- Three.js UMD (deferred so first paint never blocks) -->
+    <link rel="dns-prefetch" href="https://cdn.jsdelivr.net" />
+    <script defer src="https://cdn.jsdelivr.net/npm/three@0.150.1/build/three.min.js"></script>
     <!-- Inter Font -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

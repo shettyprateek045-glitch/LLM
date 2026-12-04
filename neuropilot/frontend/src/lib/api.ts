@@ -1,23 +1,73 @@
+import {
+  getBrowserGeminiKey,
+  handleLocalApi,
+  isLocalToken,
+  localStreamChat,
+} from "./localFallback";
+
 /**
- * NeuroPilot API Client with In-Memory Client Cache for 0ms Page Load Speed
+ * NeuroPilot API Client with Dual-Layer SWR Cache & Static-Host Fallback Engine
  */
 
-const defaultApiBase =
-  typeof window !== "undefined" &&
-  window.location.hostname !== "localhost" &&
-  window.location.hostname !== "127.0.0.1"
-    ? "/api"
-    : "http://localhost:8000/api";
+const CUSTOM_API_KEY = "neuropilot_api_base";
+const GEMINI_KEY_STORAGE = "neuropilot_gemini_key";
+const SWR_PREFIX = "np_swr_cache_";
 
-export const API_BASE =
-  (import.meta as any).env?.VITE_API_BASE || defaultApiBase;
+export function getApiBase(): string {
+  if (typeof window !== "undefined") {
+    const custom = (localStorage.getItem(CUSTOM_API_KEY) || "").trim();
+    if (custom) return custom.replace(/\/+$/, "");
+  }
+  const envBase = (import.meta as any).env?.VITE_API_BASE;
+  if (envBase) return String(envBase).replace(/\/+$/, "");
+  if (
+    typeof window !== "undefined" &&
+    window.location.hostname !== "localhost" &&
+    window.location.hostname !== "127.0.0.1"
+  ) {
+    return "/api";
+  }
+  return "http://localhost:8000/api";
+}
 
-// Fast in-memory cache for GET requests
+export const API_BASE = getApiBase();
+
+export function setCustomApiBase(url: string) {
+  const cleaned = url.trim().replace(/\/+$/, "");
+  if (cleaned) {
+    localStorage.setItem(CUSTOM_API_KEY, cleaned);
+  } else {
+    localStorage.removeItem(CUSTOM_API_KEY);
+  }
+  clearApiCache();
+}
+
+export function setBrowserGeminiKey(key: string) {
+  const cleaned = key.trim();
+  if (cleaned) {
+    localStorage.setItem(GEMINI_KEY_STORAGE, cleaned);
+  } else {
+    localStorage.removeItem(GEMINI_KEY_STORAGE);
+  }
+  clearApiCache();
+}
+
+export { getBrowserGeminiKey };
+
+// Fast in-memory + localStorage SWR cache for instant sub-ms page loads
 const cache = new Map<string, { data: any; timestamp: number }>();
 const CACHE_TTL_MS = 60000; // 60 seconds TTL
 
 export function clearApiCache() {
   cache.clear();
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(SWR_PREFIX)) {
+        localStorage.removeItem(k);
+      }
+    }
+  } catch {}
 }
 
 export function getToken(): string | null {
@@ -34,6 +84,33 @@ export function removeToken() {
   clearApiCache();
 }
 
+function isStaticHostResponse(res: Response, contentType: string): boolean {
+  if (res.status === 405) return true;
+  if (contentType.includes("text/html")) return true;
+  if (res.status === 404 && !contentType.includes("application/json")) return true;
+  return false;
+}
+
+function readPersistentCache(cacheKey: string): any | null {
+  try {
+    const raw = localStorage.getItem(`${SWR_PREFIX}${cacheKey}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && Date.now() - parsed.timestamp < CACHE_TTL_MS) {
+      return parsed.data;
+    }
+  } catch {}
+  return null;
+}
+
+function writePersistentCache(cacheKey: string, data: any) {
+  const entry = { data, timestamp: Date.now() };
+  cache.set(cacheKey, entry);
+  try {
+    localStorage.setItem(`${SWR_PREFIX}${cacheKey}`, JSON.stringify(entry));
+  } catch {}
+}
+
 export async function apiFetch(
   endpoint: string,
   options: RequestInit & { noCache?: boolean } = {}
@@ -41,20 +118,36 @@ export async function apiFetch(
   const method = (options.method || "GET").toUpperCase();
   const token = getToken();
   const cacheKey = `${token || "anon"}:${endpoint}`;
+  const isAuthAttempt =
+    endpoint === "/auth/login" || endpoint === "/auth/signup";
 
-  // If GET and cached within TTL and not explicitly bypassing cache, return immediately (0.001ms!)
+  // Return immediately from in-memory or persistent SWR cache
   if (method === "GET" && !options.noCache) {
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
       return cached.data;
     }
+    const persisted = readPersistentCache(cacheKey);
+    if (persisted !== null) {
+      cache.set(cacheKey, { data: persisted, timestamp: Date.now() });
+      return persisted;
+    }
   }
 
-  // Mutating operations automatically clear the cache to guarantee fresh state
   if (method !== "GET") {
     clearApiCache();
   }
 
+  // Authenticated local sessions skip unnecessary network roundtrips
+  if (!isAuthAttempt && isLocalToken(token)) {
+    const localData = await handleLocalApi(endpoint, options);
+    if (method === "GET" && !options.noCache) {
+      writePersistentCache(cacheKey, localData);
+    }
+    return localData;
+  }
+
+  const base = getApiBase();
   const headers: Record<string, string> = {
     ...(options.headers as Record<string, string>),
   };
@@ -67,27 +160,57 @@ export async function apiFetch(
     headers["Content-Type"] = "application/json";
   }
 
-  const res = await fetch(`${API_BASE}${endpoint}`, {
-    ...options,
-    headers,
-  });
+  try {
+    const res = await fetch(`${base}${endpoint}`, {
+      ...options,
+      headers,
+    });
+    const contentType = (res.headers.get("content-type") || "").toLowerCase();
 
-  if (!res.ok) {
-    let errDetail = "Request failed";
-    try {
-      const data = await res.json();
-      errDetail = data.detail || errDetail;
-    } catch {
-      errDetail = await res.text();
+    if (isStaticHostResponse(res, contentType)) {
+      const localData = await handleLocalApi(endpoint, options);
+      if (method === "GET" && !options.noCache) {
+        writePersistentCache(cacheKey, localData);
+      }
+      return localData;
     }
-    throw new Error(errDetail);
-  }
 
-  const json = await res.json();
-  if (method === "GET") {
-    cache.set(cacheKey, { data: json, timestamp: Date.now() });
+    if (!res.ok) {
+      let errDetail = "Request failed";
+      try {
+        const data = await res.json();
+        errDetail = data.detail || errDetail;
+      } catch {
+        errDetail = await res.text();
+      }
+      throw new Error(errDetail);
+    }
+
+    const json = await res.json();
+    if (method === "GET" && !options.noCache) {
+      writePersistentCache(cacheKey, json);
+    }
+    return json;
+  } catch (err: any) {
+    const isNetworkError =
+      err instanceof TypeError ||
+      (typeof err?.message === "string" &&
+        err.message.toLowerCase().includes("failed to fetch"));
+    const isStaticRelativeOrNonLocalhost =
+      base.startsWith("/") ||
+      (typeof window !== "undefined" &&
+        window.location.hostname !== "localhost" &&
+        window.location.hostname !== "127.0.0.1");
+
+    if (isNetworkError && isStaticRelativeOrNonLocalhost) {
+      const localData = await handleLocalApi(endpoint, options);
+      if (method === "GET" && !options.noCache) {
+        writePersistentCache(cacheKey, localData);
+      }
+      return localData;
+    }
+    throw err;
   }
-  return json;
 }
 
 // SSE Chat Streaming
@@ -97,6 +220,12 @@ export async function streamChat(
   signal?: AbortSignal
 ) {
   const token = getToken();
+  if (isLocalToken(token)) {
+    await localStreamChat(payload, onEvent);
+    return;
+  }
+
+  const base = getApiBase();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
@@ -104,45 +233,66 @@ export async function streamChat(
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_BASE}/chat/send`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(payload),
-    signal,
-  });
+  try {
+    const response = await fetch(`${base}/chat/send`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+      signal,
+    });
+    const contentType = (
+      response.headers.get("content-type") || ""
+    ).toLowerCase();
 
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(errText || "Chat stream request failed");
-  }
+    if (isStaticHostResponse(response, contentType)) {
+      await localStreamChat(payload, onEvent);
+      return;
+    }
 
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error("ReadableStream not supported in browser");
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new Error(errText || "Chat stream request failed");
+    }
 
-  const decoder = new TextDecoder();
-  let buffer = "";
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("ReadableStream not supported in browser");
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
+    const decoder = new TextDecoder();
+    let buffer = "";
 
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n\n");
-    buffer = lines.pop() || "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
 
-    for (const block of lines) {
-      const line = block.trim();
-      if (line.startsWith("data:")) {
-        try {
-          const jsonStr = line.slice(5).trim();
-          if (jsonStr) {
-            const data = JSON.parse(jsonStr);
-            onEvent(data);
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n\n");
+      buffer = lines.pop() || "";
+
+      for (const block of lines) {
+        const line = block.trim();
+        if (line.startsWith("data:")) {
+          try {
+            const jsonStr = line.slice(5).trim();
+            if (jsonStr) {
+              const data = JSON.parse(jsonStr);
+              onEvent(data);
+            }
+          } catch (e) {
+            console.error("Failed to parse SSE line:", line, e);
           }
-        } catch (e) {
-          console.error("Failed to parse SSE line:", line, e);
         }
       }
     }
+  } catch (err: any) {
+    if (err?.name === "AbortError") throw err;
+    const isNetworkError =
+      err instanceof TypeError ||
+      (typeof err?.message === "string" &&
+        err.message.toLowerCase().includes("failed to fetch"));
+    if (isNetworkError && base.startsWith("/")) {
+      await localStreamChat(payload, onEvent);
+      return;
+    }
+    throw err;
   }
 }

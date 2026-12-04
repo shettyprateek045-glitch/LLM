@@ -27,7 +27,8 @@ import {
   Scale,
   Trash2,
 } from "lucide-react";
-import { API_BASE, apiFetch, clearApiCache, streamChat } from "../lib/api";
+import { apiFetch, clearApiCache, getApiBase, getToken, streamChat } from "../lib/api";
+import { isLocalToken } from "../lib/localFallback";
 import { InteractiveChart } from "../components/InteractiveChart";
 
 const VOICE_LANGUAGES = [
@@ -348,7 +349,14 @@ export const ChatPage: React.FC<ChatPageProps> = ({
       }
       const langConfig = VOICE_LANGUAGES.find((l) => l.code === selectedLanguage);
       const targetLang = langCode || langConfig?.tts || "en";
-      const url = `${API_BASE}/chat/tts?text=${encodeURIComponent(text.slice(0, 500))}&lang=${encodeURIComponent(targetLang)}`;
+      if (isLocalToken(getToken()) || typeof window !== "undefined" && "speechSynthesis" in window && getApiBase().startsWith("/")) {
+        const utterance = new SpeechSynthesisUtterance(text.slice(0, 500));
+        utterance.lang = langConfig?.code || targetLang;
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(utterance);
+        return;
+      }
+      const url = `${getApiBase()}/chat/tts?text=${encodeURIComponent(text.slice(0, 500))}&lang=${encodeURIComponent(targetLang)}`;
       const audio = new Audio(url);
       currentAudioRef.current = audio;
       audio.play();

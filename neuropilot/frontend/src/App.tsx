@@ -1,30 +1,87 @@
-import React, { useState, useEffect } from "react";
+import React, { Suspense, lazy, useState, useEffect } from "react";
 import { Sidebar } from "./components/Sidebar";
 import { Header } from "./components/Header";
 import { AuthModal } from "./components/AuthModal";
 
-// Pages
+// Eager landing page; workspace modules lazy-loaded & idle-prefetched for sub-ms tab switches
 import { OverviewPage } from "./pages/OverviewPage";
-import { DashboardPage } from "./pages/DashboardPage";
-import { ChatPage } from "./pages/ChatPage";
-import { KnowledgePage } from "./pages/KnowledgePage";
-import { AgentsPage } from "./pages/AgentsPage";
-import { ResearchPage } from "./pages/ResearchPage";
-import { CodePage } from "./pages/CodePage";
-import { LearningPage } from "./pages/LearningPage";
-import { TasksPage } from "./pages/TasksPage";
-import { HistoryPage } from "./pages/HistoryPage";
-import { MemoryPage } from "./pages/MemoryPage";
-import { AnalyticsPage } from "./pages/AnalyticsPage";
-import { SettingsPage } from "./pages/SettingsPage";
 
-import { apiFetch, removeToken, setToken } from "./lib/api";
+const loadDashboardPage = () => import("./pages/DashboardPage");
+const loadChatPage = () => import("./pages/ChatPage");
+const loadKnowledgePage = () => import("./pages/KnowledgePage");
+const loadAgentsPage = () => import("./pages/AgentsPage");
+const loadResearchPage = () => import("./pages/ResearchPage");
+const loadCodePage = () => import("./pages/CodePage");
+const loadLearningPage = () => import("./pages/LearningPage");
+const loadTasksPage = () => import("./pages/TasksPage");
+const loadHistoryPage = () => import("./pages/HistoryPage");
+const loadMemoryPage = () => import("./pages/MemoryPage");
+const loadAnalyticsPage = () => import("./pages/AnalyticsPage");
+const loadSettingsPage = () => import("./pages/SettingsPage");
+
+const DashboardPage = lazy(() => loadDashboardPage().then((m) => ({ default: m.DashboardPage })));
+const ChatPage = lazy(() => loadChatPage().then((m) => ({ default: m.ChatPage })));
+const KnowledgePage = lazy(() => loadKnowledgePage().then((m) => ({ default: m.KnowledgePage })));
+const AgentsPage = lazy(() => loadAgentsPage().then((m) => ({ default: m.AgentsPage })));
+const ResearchPage = lazy(() => loadResearchPage().then((m) => ({ default: m.ResearchPage })));
+const CodePage = lazy(() => loadCodePage().then((m) => ({ default: m.CodePage })));
+const LearningPage = lazy(() => loadLearningPage().then((m) => ({ default: m.LearningPage })));
+const TasksPage = lazy(() => loadTasksPage().then((m) => ({ default: m.TasksPage })));
+const HistoryPage = lazy(() => loadHistoryPage().then((m) => ({ default: m.HistoryPage })));
+const MemoryPage = lazy(() => loadMemoryPage().then((m) => ({ default: m.MemoryPage })));
+const AnalyticsPage = lazy(() => loadAnalyticsPage().then((m) => ({ default: m.AnalyticsPage })));
+const SettingsPage = lazy(() => loadSettingsPage().then((m) => ({ default: m.SettingsPage })));
+
+import { apiFetch, getToken, removeToken, setToken } from "./lib/api";
+
+const CACHED_USER_KEY = "neuropilot_cached_user";
+
+function readCachedUser(): any | null {
+  try {
+    if (!getToken()) return null;
+    const raw = localStorage.getItem(CACHED_USER_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedUser(u: any | null) {
+  try {
+    if (u) {
+      localStorage.setItem(CACHED_USER_KEY, JSON.stringify(u));
+    } else {
+      localStorage.removeItem(CACHED_USER_KEY);
+    }
+  } catch {}
+}
+
+function prefetchWorkspaceModules() {
+  [
+    loadDashboardPage,
+    loadChatPage,
+    loadSettingsPage,
+    loadKnowledgePage,
+    loadAgentsPage,
+    loadResearchPage,
+    loadCodePage,
+    loadLearningPage,
+    loadTasksPage,
+    loadHistoryPage,
+    loadMemoryPage,
+    loadAnalyticsPage,
+  ].forEach((load) => {
+    try {
+      load();
+    } catch {}
+  });
+}
 
 export function App() {
   const [currentTab, setCurrentTab] = useState("dashboard");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [theme, setTheme] = useState("dark");
-  const [user, setUser] = useState<any | null>(null);
+  const [user, setUser] = useState<any | null>(() => readCachedUser());
   const [isAuthOpen, setIsAuthOpen] = useState(false);
 
   // System & Model settings
@@ -67,17 +124,36 @@ export function App() {
   }, [currentTab]);
 
   useEffect(() => {
-    loadUser();
-    loadCatalog();
+    if (getToken()) {
+      loadUser();
+      loadCatalog();
+    }
+    const ric = (window as any).requestIdleCallback;
+    const handle = ric
+      ? ric(() => prefetchWorkspaceModules(), { timeout: 1200 })
+      : window.setTimeout(prefetchWorkspaceModules, 400);
+    return () => {
+      if (ric && (window as any).cancelIdleCallback) {
+        (window as any).cancelIdleCallback(handle);
+      } else {
+        clearTimeout(handle);
+      }
+    };
   }, []);
 
+  const updateAuthenticatedUser = (u: any | null) => {
+    writeCachedUser(u);
+    setUser(u);
+  };
+
   const loadUser = async () => {
+    if (!getToken()) return;
     try {
       const u = await apiFetch("/auth/me");
-      setUser(u);
+      updateAuthenticatedUser(u);
     } catch {
       removeToken();
-      setUser(null);
+      updateAuthenticatedUser(null);
     }
   };
 
@@ -88,7 +164,8 @@ export function App() {
         body: JSON.stringify({ email: "demo@neuropilot.ai", password: "Password123!" }),
       });
       setToken(res.access_token);
-      setUser(res.user);
+      updateAuthenticatedUser(res.user);
+      loadCatalog();
     } catch {
       try {
         const res = await apiFetch("/auth/signup", {
@@ -100,7 +177,8 @@ export function App() {
           }),
         });
         setToken(res.access_token);
-        setUser(res.user);
+        updateAuthenticatedUser(res.user);
+        loadCatalog();
       } catch (e) {
         console.error("Guest login error:", e);
       }
@@ -119,7 +197,7 @@ export function App() {
 
   const handleLogout = () => {
     removeToken();
-    setUser(null);
+    updateAuthenticatedUser(null);
   };
 
   const toggleTheme = () => {
@@ -197,7 +275,10 @@ export function App() {
         <AuthModal
           isOpen={isAuthOpen}
           onClose={() => setIsAuthOpen(false)}
-          onSuccess={(u) => setUser(u)}
+          onSuccess={(u) => {
+            updateAuthenticatedUser(u);
+            loadCatalog();
+          }}
         />
       </div>
     );
@@ -230,73 +311,81 @@ export function App() {
         />
 
         <main className="flex-1 flex overflow-hidden relative">
-          {visitedTabs.has("dashboard") && (
-            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "dashboard" ? "" : "hidden"}`}>
-              <DashboardPage setCurrentTab={setCurrentTab} user={user} />
-            </div>
-          )}
-          {visitedTabs.has("chat") && (
-            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "chat" ? "" : "hidden"}`}>
-              <ChatPage
-                selectedModel={selectedModel}
-                selectedPersona={selectedPersona}
-                isTemporary={isTemporary}
-                user={user}
-                externalSessionId={activeSessionId}
-                onSessionChange={setActiveSessionId}
-              />
-            </div>
-          )}
-          {visitedTabs.has("knowledge") && (
-            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "knowledge" ? "" : "hidden"}`}>
-              <KnowledgePage />
-            </div>
-          )}
-          {visitedTabs.has("agents") && (
-            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "agents" ? "" : "hidden"}`}>
-              <AgentsPage />
-            </div>
-          )}
-          {visitedTabs.has("research") && (
-            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "research" ? "" : "hidden"}`}>
-              <ResearchPage />
-            </div>
-          )}
-          {visitedTabs.has("code") && (
-            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "code" ? "" : "hidden"}`}>
-              <CodePage />
-            </div>
-          )}
-          {visitedTabs.has("learning") && (
-            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "learning" ? "" : "hidden"}`}>
-              <LearningPage />
-            </div>
-          )}
-          {visitedTabs.has("tasks") && (
-            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "tasks" ? "" : "hidden"}`}>
-              <TasksPage />
-            </div>
-          )}
-          {visitedTabs.has("history") && (
-            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "history" ? "" : "hidden"}`}>
-              <HistoryPage setCurrentTab={setCurrentTab} onSelectSession={setActiveSessionId} />
-            </div>
-          )}
-          {visitedTabs.has("memory") && (
-            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "memory" ? "" : "hidden"}`}>
-              <MemoryPage />
-            </div>
-          )}
-          {visitedTabs.has("analytics") && (
-            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "analytics" ? "" : "hidden"}`}>
-              <AnalyticsPage />
-            </div>
-          )}
-          {visitedTabs.has("settings") && (
-            <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "settings" ? "" : "hidden"}`}>
-              <SettingsPage user={user} onUpdateUser={setUser} />
-            </div>
-          )}
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
+                Loading workspace module...
+              </div>
+            }
+          >
+            {visitedTabs.has("dashboard") && (
+              <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "dashboard" ? "" : "hidden"}`}>
+                <DashboardPage setCurrentTab={setCurrentTab} user={user} />
+              </div>
+            )}
+            {visitedTabs.has("chat") && (
+              <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "chat" ? "" : "hidden"}`}>
+                <ChatPage
+                  selectedModel={selectedModel}
+                  selectedPersona={selectedPersona}
+                  isTemporary={isTemporary}
+                  user={user}
+                  externalSessionId={activeSessionId}
+                  onSessionChange={setActiveSessionId}
+                />
+              </div>
+            )}
+            {visitedTabs.has("knowledge") && (
+              <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "knowledge" ? "" : "hidden"}`}>
+                <KnowledgePage />
+              </div>
+            )}
+            {visitedTabs.has("agents") && (
+              <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "agents" ? "" : "hidden"}`}>
+                <AgentsPage />
+              </div>
+            )}
+            {visitedTabs.has("research") && (
+              <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "research" ? "" : "hidden"}`}>
+                <ResearchPage />
+              </div>
+            )}
+            {visitedTabs.has("code") && (
+              <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "code" ? "" : "hidden"}`}>
+                <CodePage />
+              </div>
+            )}
+            {visitedTabs.has("learning") && (
+              <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "learning" ? "" : "hidden"}`}>
+                <LearningPage />
+              </div>
+            )}
+            {visitedTabs.has("tasks") && (
+              <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "tasks" ? "" : "hidden"}`}>
+                <TasksPage />
+              </div>
+            )}
+            {visitedTabs.has("history") && (
+              <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "history" ? "" : "hidden"}`}>
+                <HistoryPage setCurrentTab={setCurrentTab} onSelectSession={setActiveSessionId} />
+              </div>
+            )}
+            {visitedTabs.has("memory") && (
+              <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "memory" ? "" : "hidden"}`}>
+                <MemoryPage />
+              </div>
+            )}
+            {visitedTabs.has("analytics") && (
+              <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "analytics" ? "" : "hidden"}`}>
+                <AnalyticsPage />
+              </div>
+            )}
+            {visitedTabs.has("settings") && (
+              <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "settings" ? "" : "hidden"}`}>
+                <SettingsPage user={user} onUpdateUser={updateAuthenticatedUser} />
+              </div>
+            )}
+          </Suspense>
         </main>
       </div>
 

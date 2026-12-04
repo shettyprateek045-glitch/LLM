@@ -21,11 +21,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanName = name.trim() || cleanEmail.split("@")[0] || "NeuroPilot User";
+
+    if (isSignup && password.length < 4) {
+      setError("Password must be at least 4 characters.");
+      return;
+    }
+
     setLoading(true);
 
     try {
       const endpoint = isSignup ? "/auth/signup" : "/auth/login";
-      const payload = isSignup ? { name, email, password } : { email, password };
+      const payload = isSignup
+        ? { name: cleanName, email: cleanEmail, password }
+        : { email: cleanEmail, password };
       const res = await apiFetch(endpoint, {
         method: "POST",
         body: JSON.stringify(payload),
@@ -106,6 +116,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
               <input
                 type="password"
                 required
+                minLength={isSignup ? 4 : 1}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
@@ -126,7 +137,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
         <div className="mt-5 text-center text-xs text-slate-400">
           {isSignup ? "Already have an account? " : "Don't have an account yet? "}
           <button
-            onClick={() => setIsSignup(!isSignup)}
+            type="button"
+            onClick={() => {
+              setIsSignup(!isSignup);
+              setError("");
+            }}
             className="text-brand-cyan hover:underline font-medium"
           >
             {isSignup ? "Sign In" : "Register now"}
