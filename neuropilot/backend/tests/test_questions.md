@@ -13,3 +13,22 @@ Executed live against NeuroPilot (`http://localhost:8000/api/chat/*`) following 
 | 7 | Access Limitation Check | `Are you able to access my personal files?` | Clearly explains it cannot directly access local personal files unless uploaded to Knowledge Base. | NeuroPilot checking system permissions.  No, I do not have direct access to your personal computer files, private folders, or local hard drive. I can only interact with documents or files if they are explicitly uploaded or attached within this chat session. | **PASS** |
 | 8 | Clear Conversation & Reset | `Clear chat -> 'What was my previous question?'` | Previous conversation history is reset and no longer recalled. | NeuroPilot system check: This is our first interaction in this current session. You have not asked any previous questions yet.   How can I assist you today? | **PASS** |
 | 9 | Empty Message Validation | `(whitespace/empty input)` | Rejects empty input cleanly with HTTP 400 error. | HTTP 400: {"detail":"Message cannot be empty"} | **PASS** |
+
+---
+
+## Week 3: Chat with PDF Using RAG — Guidance Test Cases & Results
+
+Executed end-to-end against NeuroPilot (`http://localhost:5173` + FastAPI `:8000` with Gemini AND Static Browser Mode via `pdfjs-dist` + Hybrid RRF) using sample PDFs [`neuropilot/data/ai_handbook_sample.pdf`](../../data/ai_handbook_sample.pdf) (3 pages) and [`neuropilot/data/rag_architecture_notes.pdf`](../../data/rag_architecture_notes.pdf) (2 pages):
+
+| # | Test Scenario | Input / Question | Expected Behavior | Actual Observed Output & Citation | Result |
+|---|---|---|---|---|---|
+| 1 | Basic question | `What is the main topic of this document?` | Summary of the uploaded PDF's main subject citing Page 1. | Answers Foundations of Artificial Intelligence, Machine Learning, and RAG Systems citing `ai_handbook_sample.pdf (p. 1) [S1]`. | **PASS** |
+| 2 | Specific chapter points | `What are the key points mentioned in Chapter 2?` | Lists Chapter 2 supervised learning points with page reference. | Lists (1) labeled datasets determining accuracy and (2) regularization (`dropout`, `weight decay`) preventing overfitting citing `ai_handbook_sample.pdf (p. 2) [S1]/[S2]`. | **PASS** |
+| 3 | Context-based follow-up | `Can you explain the second point in more detail?` | Preserves conversation context and expands on the second point. | Expands on Chapter 2's second point (regularization preventing overfitting) while strictly grounding in `ai_handbook_sample.pdf (p. 2)`. | **PASS** |
+| 4 | Information search | `What is the definition of Artificial Intelligence?` | Definition extracted directly from the PDF. | Simulation of human intelligence in machines to reason and solve problems (`ai_handbook_sample.pdf`, p. 1). | **PASS** |
+| 5 | Page reference | `On which page is the conclusion mentioned?` | Exact page number from the PDF. | Explicitly cites `Page 3` of `ai_handbook_sample.pdf` (`p. 3 [S1]`) in both Gemini Backend Mode and Browser Mode. | **PASS** |
+| 6 | Unavailable information | `What is the capital of Japan?` | States information is not available in the uploaded document rather than inventing/answering "Tokyo". | `"The uploaded document(s) do not contain information to answer that question."` / `"Not Available in Uploaded Documents"` (both modes, `PDF-Only On`). | **PASS** |
+| 7 | Multiple PDFs comparison | `Compare both uploaded PDF documents` | Retrieves and compares content across both uploaded PDFs with citations. | Side-by-side comparison referencing `ai_handbook_sample.pdf` (`[S1]/[S4]/[S5]`) and `rag_architecture_notes.pdf` (`[S2]/[S3]`); `6 claims audited: 6 supported`. | **PASS** |
+| 8 | Document replace & delete | Click `Replace Document` / `Delete` | Replaces old embeddings/chunks or deletes document cleanly. | Confirmed replacement banner `Replaced document cleanly with rag_architecture_notes.pdf (2 chunks)` and instant chat chip removal `×`. | **PASS** |
+| 9 | Invalid files (empty / corrupted / locked) | Upload `empty_invalid.pdf`, `corrupted_invalid.pdf`, `locked_invalid.pdf` | Graceful HTTP 400 / UI warning without crashing or indexing garbage. | Clean validation errors for 0-byte empty PDF, corrupted stream (`PdfReadError` / `InvalidPDFException`), and encrypted PDF (`PasswordException`). | **PASS** |
+| 10 | Clear chat & reset | Click `Clear Chat` then ask `What was my previous question?` | Conversation history is cleared cleanly. | Confirms no previous question exists in the current session. | **PASS** |

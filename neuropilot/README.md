@@ -5,7 +5,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.2-3178C6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![Vite](https://img.shields.io/badge/Vite-5.0-646CFF.svg?logo=vite&logoColor=white)](https://vitejs.dev)
 [![TailwindCSS](https://img.shields.io/badge/TailwindCSS-3.4-38B2AC.svg?logo=tailwind-css&logoColor=white)](https://tailwindcss.com)
-[![Tests](https://img.shields.io/badge/Tests-20%20Passed%20(100%25)-success)](https://pytest.org)
+[![Tests](https://img.shields.io/badge/Tests-26%20Passed%20(100%25)-success)](https://pytest.org)
 
 NeuroPilot is an enterprise-grade, multi-model AI workspace engineered for deep research, collaborative problem-solving, code execution, knowledge synthesis, and automated task workflows. It integrates next-generation LLMs (Google Gemini 3.5, OpenAI, Groq, Ollama) with deterministic routing, verifiable retrieval, and strict privacy protection.
 
@@ -166,41 +166,22 @@ docker-compose up --build
 
 ---
 
-## 🧪 Automated Test Suite
+## 🧪 Automated Test Suite & Week 3 PDF RAG Pipeline
 
-NeuroPilot includes a 20-test automated test suite covering authentication isolation, the Smart Router, Privacy Shield, Hybrid RAG, Multi-Agent Graph, Self-Verification Engine, and API endpoints.
+NeuroPilot includes a **26-test automated backend suite** covering JWT auth isolation, empty/corrupted/password-protected PDF validation, multi-PDF replacement & strict RAG grounding, Smart Router classification, Privacy Shield, Hybrid RAG (`ChromaDB` + `BM25` + `RRF`), Multi-Agent Graph, and Self-Verification Engine.
+
+- **Week 3 PDF RAG Capabilities**:
+  - **Backend Pipeline**: `pypdf` page-preserving extraction ([extractor.py](backend/app/ai/rag/extractor.py)), sentence-boundary overlapping chunking ([chunker.py](backend/app/ai/rag/chunker.py)), ChromaDB persistent vector store ([vector_store.py](backend/app/ai/rag/vector_store.py)), BM25 lexical scoring ([bm25.py](backend/app/ai/rag/bm25.py)), and Reciprocal Rank Fusion (`k=60`, [hybrid.py](backend/app/ai/rag/hybrid.py)).
+  - **Static Browser Pipeline**: Lazy-loaded `pdfjs-dist` worker extraction, 128-dim hashed cosine vector embeddings, BM25 + RRF ranking, and extractive citations ([localRag.ts](frontend/src/lib/localRag.ts)).
+  - **Chat & Knowledge UI**: Single/multi-PDF upload, document Replace & Remove controls, interactive `Retrieve` passage preview, Active PDFs strip in Chat, and `PDF-Only On` strict grounding mode (refusing unavailable outside facts cleanly).
+  - **Sample PDFs & Test Report**: Sample PDFs in [neuropilot/data/](data/) (`ai_handbook_sample.pdf`, `rag_architecture_notes.pdf`) and guidance test log in [backend/tests/test_questions.md](backend/tests/test_questions.md).
 
 Run the tests:
 ```bash
-cd neuropilot/backend
-python -m pytest tests -v
+python -m pytest neuropilot/backend/tests -v
 ```
 
-**Test Results:**
-```text
-tests/test_agents_graph.py::test_multi_agent_graph_execution PASSED      [  5%]
-tests/test_auth_isolation.py::test_password_hashing PASSED               [ 10%]
-tests/test_auth_isolation.py::test_user_creation_and_jwt PASSED          [ 15%]
-tests/test_auth_isolation.py::test_user_data_isolation PASSED            [ 20%]
-tests/test_full_suite.py::test_health_endpoint PASSED                    [ 25%]
-tests/test_full_suite.py::test_models_catalog PASSED                     [ 30%]
-tests/test_full_suite.py::test_chat_session_lifecycle PASSED             [ 35%]
-tests/test_memory_lifecycle PASSED                                       [ 40%]
-tests/test_task_automation_approval_flow PASSED                          [ 45%]
-tests/test_learning_quiz_and_progress PASSED                             [ 50%]
-tests/test_privacy.py::test_privacy_shield_redaction PASSED              [ 55%]
-tests/test_rag_hybrid.py::test_chunking PASSED                           [ 60%]
-tests/test_rag_hybrid.py::test_bm25_search PASSED                        [ 65%]
-tests/test_rag_hybrid.py::test_reciprocal_rank_fusion PASSED             [ 70%]
-tests/test_router.py::test_router_math PASSED                            [ 75%]
-tests/test_router.py::test_router_code PASSED                            [ 80%]
-tests/test_router.py::test_router_document PASSED                        [ 85%]
-tests/test_router.py::test_router_current_events PASSED                  [ 90%]
-tests/test_router.py::test_router_casual PASSED                          [ 95%]
-tests/test_verifier.py::test_verifier_engine_with_fake_llm PASSED        [100%]
-
-======================= 20 passed in 9.73s =======================
-```
+**Latest Suite Summary (`26 passed`):** Covers `test_agents_graph.py`, `test_auth_isolation.py`, `test_full_suite.py` (including `test_pdf_upload_and_retrieve_rag`, `test_pdf_error_handling_empty_corrupted_encrypted`, and `test_strict_rag_multi_doc_chat_grounding`), `test_privacy.py`, `test_rag_hybrid.py`, `test_router.py`, and `test_verifier.py`.
 
 ---
 

@@ -9,7 +9,9 @@ import {
   buildExtractiveDocumentAnswer,
   chunkExtractedPages,
   extractDocumentPages,
+  extractTopicTokens,
   retrieveHybridChunks,
+  splitSentencesSmart,
 } from "./localRag";
 
 const USERS_KEY = "neuropilot_local_users";
@@ -526,24 +528,129 @@ function classifyLocalRoute(text: string) {
 
 async function buildSmartFallbackAnswer(
   query: string,
-  documents: any[]
+  documents: any[],
+  options?: { strictRag?: boolean; history?: any[] }
 ): Promise<{ answer: string; sources: any[]; followups: string[] }> {
   const q = query.trim();
   const ql = q.toLowerCase();
-  const sources = searchLocalDocuments(q, documents);
+  const strictRag = Boolean(options?.strictRag);
+  const history = options?.history || [];
 
-  // 1. Uploaded PDF / document hybrid RAG match (triggers automatically on strong matches or explicit doc queries)
-  if (
+  const isDocExplicit =
+    /\b(doc|docs|document|documents|pdf|pdfs|file|uploaded|summarize|summary|page|chapter|conclusion|according to|mention|what does|both)\b/i.test(
+      ql
+    );
+  const directTopics = extractTopicTokens(q);
+  const hasExplicitNewTopic =
+    directTopics.length > 0 &&
+    !/\b(point|second|2nd|first|1st|third|3rd|fourth|4th|elaborate|more detail|explain further|that|it)\b/i.test(
+      ql
+    );
+  const isFollowup =
+    !hasExplicitNewTopic &&
+    q.split(/\s+/).length <= 14 &&
+    /\b(second|first|third|fourth|point|more detail|elaborate|explain that|explain it|explain further|which page was|what page was|about that|tell me more|expand)\b/i.test(
+      ql
+    );
+
+  // Expand follow-up query with previous conversation turn context (e.g. "second point in more detail")
+  let retrievalQuery = q;
+  let referencedBulletText = "";
+  const prevAsst = [...history].reverse().find((m: any) => m.role === "assistant");
+  const prevUser = [...history].reverse().find((m: any) => m.role === "user");
+  const prevWasDocTurn = Boolean(prevAsst?.meta?.sources?.length || /Document-Grounded Answer/i.test(prevAsst?.content || ""));
+
+  if (isFollowup && (prevAsst || prevUser)) {
+    const bulletLines = String(prevAsst?.content || "")
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => /^(-|\*|\d+\.)\s+/.test(l))
+      .map((l) => l.replace(/^(-|\*|\d+\.)\s+/, "").replace(/\*\*\[S\d+\]\*\*|\*\*\([^)]+\)\*\*/g, "").trim());
+
+    if (bulletLines.length) {
+      let pickIdx = 0;
+      if (/\b(second|2nd|two)\b/i.test(ql) && bulletLines.length >= 2) pickIdx = 1;
+      else if (/\b(third|3rd|three)\b/i.test(ql) && bulletLines.length >= 3) pickIdx = 2;
+      else if (/\b(fourth|4th|four)\b/i.test(ql) && bulletLines.length >= 4) pickIdx = 3;
+      referencedBulletText = bulletLines[pickIdx] || "";
+    }
+
+    const combined = [referencedBulletText, prevUser?.content || "", q].filter(Boolean).join(" ");
+    if (combined.trim()) retrievalQuery = combined;
+  }
+
+  let sources = searchLocalDocuments(retrievalQuery, documents);
+  const isOverview =
+    /\b(main topic|main subject|summarize|summary|overview|what is this|all|contents|compare|comparison|difference|differences|between|both|versus|vs)\b/i.test(
+      ql
+    );
+  const topicTokens = extractTopicTokens(retrievalQuery);
+  const hasGenuineDocMatch =
     sources.length > 0 &&
-    (sources[0].match_strength >= 0.16 ||
-      /\b(doc|document|pdf|file|uploaded|summarize|summary|page|according|notes|mention|what does|week)\b/i.test(ql))
-  ) {
+    (isOverview ||
+      sources.some((s) => s.topic_hits > 0 || s.vector_score >= 0.22) ||
+      (topicTokens.length === 0 && sources[0].match_strength >= 0.16));
+
+  const wantsDocumentOnly = strictRag || isDocExplicit || (isFollowup && prevWasDocTurn);
+
+  if (wantsDocumentOnly && documents.length === 0) {
     return {
-      answer: buildExtractiveDocumentAnswer(q, sources),
+      answer:
+        `### No PDFs Uploaded Yet\n` +
+        `Strict PDF Grounding is enabled, but your Knowledge Base currently has **0 uploaded documents**. Upload a PDF using the paperclip button (or in **Knowledge Base**), or switch **PDF-Only** off for general AI answers.`,
+      sources: [],
+      followups: ["How does Hybrid RAG work?"],
+    };
+  }
+
+  if (wantsDocumentOnly && !hasGenuineDocMatch) {
+    const docNamesList = documents.map((d: any) => `\`${d.filename}\``).join(", ");
+    return {
+      answer:
+        `### Not Available in Uploaded Documents\n` +
+        `The information requested for **"${q}"** is **not available** in your uploaded document(s): ${docNamesList}.\n\n` +
+        `- Try rephrasing with exact terms or chapter/section names from the PDF.\n` +
+        `- Upload another PDF covering this topic, or turn **PDF-Only** off to ask general AI knowledge questions.`,
+      sources: [],
+      followups: [
+        "What is the main topic of this document?",
+        "On which page is the conclusion mentioned?",
+      ],
+    };
+  }
+
+  // 1. Uploaded PDF / document hybrid RAG match
+  if (
+    hasGenuineDocMatch &&
+    (wantsDocumentOnly || sources[0].topic_hits > 0 || sources[0].match_strength >= 0.25)
+  ) {
+    if (isFollowup && referencedBulletText && sources.length > 0) {
+      const targetDoc = sources[0];
+      const allSents = splitSentencesSmart(targetDoc.content);
+      const expansion = allSents.slice(0, 4).map((s) => `- ${s} *(p.${targetDoc.page_number})* **[${targetDoc.tag}]**`).join("\n");
+      const sourceMeta = sources
+        .map((s) => `- **[${s.tag}] ${s.filename} (Page ${s.page_number}):** RRF \`${s.rrf_score}\` · Cosine \`${s.vector_score}\``)
+        .join("\n");
+      return {
+        answer:
+          `### Detailed Follow-Up (Document-Grounded)\n` +
+          `Expanding on **"${referencedBulletText.slice(0, 140)}"**:\n\n` +
+          `${expansion}\n\n` +
+          `#### Retrieved Context\n${sourceMeta}`,
+        sources,
+        followups: [
+          `On which page is ${topicTokens[0] || "this"} discussed further?`,
+          "Summarize the key takeaways from this document",
+        ],
+      };
+    }
+
+    return {
+      answer: buildExtractiveDocumentAnswer(q, sources, documents.length),
       sources,
       followups: [
-        "Summarize the key takeaways from this document",
-        "List the main requirements or steps mentioned in this PDF",
+        "Can you explain the second point in more detail?",
+        "On which page is the conclusion mentioned?",
       ],
     };
   }
@@ -976,19 +1083,25 @@ export async function handleLocalApi(endpoint: string, options: RequestInit = {}
     const file = options.body.get("file") as File | null;
     if (!file) throw new Error("No file selected");
     const folder = String(options.body.get("folder") || "General");
+    const replaceDocId = String(options.body.get("replace_doc_id") || "").trim();
     const pages = await extractDocumentPages(file);
     const chunks = chunkExtractedPages(pages, 160, 35);
+    if (!chunks.length) {
+      throw new Error(`No readable text chunks found in "${file.name}".`);
+    }
+    if (replaceDocId) {
+      store.documents = store.documents.filter((x: any) => String(x.id) !== replaceDocId);
+    }
     const doc = {
-      id: `doc_${Date.now()}`,
+      id: `doc_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
       filename: file.name,
       folder,
       file_type: (file.name.split(".").pop() || "txt").toLowerCase(),
       size_bytes: file.size,
+      page_count: pages.length,
       chunk_count: chunks.length,
       created_at: new Date().toISOString(),
-      chunks: chunks.length
-        ? chunks
-        : [{ id: 1, chunk_index: 0, page_number: 1, content: `Uploaded document: ${file.name}` }],
+      chunks,
     };
     store.documents.unshift(doc);
     saveUserStore(userId, store);
@@ -1010,11 +1123,11 @@ export async function handleLocalApi(endpoint: string, options: RequestInit = {}
       const report = await callBrowserGemini(
         `Compare Document A (${d1.filename}) and Document B (${d2.filename})${body.focus_topic ? ` focusing on ${body.focus_topic}` : ""}.\nReturn structured Markdown comparing Agreements, Divergences, and a Synthesis table.\n\nDoc A:\n${t1}\n\nDoc B:\n${t2}`
       );
-      return { doc_1: d1.filename, doc_2: d2.filename, report_markdown: report };
+      return { doc1_name: d1.filename, doc2_name: d2.filename, report_markdown: report };
     }
     return {
-      doc_1: d1.filename,
-      doc_2: d2.filename,
+      doc1_name: d1.filename,
+      doc2_name: d2.filename,
       report_markdown:
         `# Cross-Document Diff Matrix\n\n` +
         `- **Document A:** \`${d1.filename}\` (${d1.chunk_count} chunk(s), ${d1.size_bytes} bytes)\n` +
@@ -1368,10 +1481,37 @@ export async function localStreamChat(
       }
     : classifyLocalRoute(payload.message || "");
 
-  const docSources =
-    payload.enable_rag && !payload.is_temporary
-      ? searchLocalDocuments(payload.message || "", store.documents)
-      : [];
+  const historySlice = (session?.messages || []).slice(-8);
+  const msgRaw = payload.message || "";
+  const msgLower = msgRaw.toLowerCase();
+  const directTopicsStream = extractTopicTokens(msgRaw);
+  const hasExplicitTopicStream =
+    directTopicsStream.length > 0 &&
+    !/\b(point|second|2nd|first|1st|third|3rd|fourth|4th|elaborate|more detail|explain further|that|it)\b/i.test(
+      msgLower
+    );
+  const isFollowupQuery =
+    !hasExplicitTopicStream &&
+    msgLower.split(/\s+/).length <= 14 &&
+    /\b(second|first|third|fourth|point|more detail|elaborate|explain that|explain it|explain further|which page was|what page was|about that)\b/i.test(
+      msgLower
+    );
+  const lastUserTurn = [...historySlice].reverse().find((m: any) => m.role === "user")?.content || "";
+  const rawRetrievalQuery =
+    isFollowupQuery && lastUserTurn ? `${payload.message || ""} ${lastUserTurn}` : payload.message || "";
+
+  let docSources = payload.enable_rag
+    ? searchLocalDocuments(rawRetrievalQuery, store.documents)
+    : [];
+
+  if (payload.strict_rag && docSources.length) {
+    const isOverviewQ = /\b(main topic|main subject|summary|summarize|overview|compare|difference|between|both|contents)\b/i.test(
+      msgLower
+    );
+    if (!isOverviewQ) {
+      docSources = docSources.filter((s) => s.topic_hits > 0 || s.vector_score >= 0.22);
+    }
+  }
 
   if (session && !payload.is_temporary) {
     session.messages.push({ id: userMsgId, role: "user", content: payload.message, meta: {} });
@@ -1399,10 +1539,17 @@ export async function localStreamChat(
         role: m.role === "assistant" ? "model" : "user",
         parts: [{ text: m.content || "" }],
       }));
+      const docInventory = store.documents.map((d: any) => `${d.filename} (${d.chunk_count} chunks)`).join(", ");
       const ragContext = docSources.length
-        ? `\n\n[Retrieved Documents Grounding — answer based strictly on these excerpts and cite [S1], [S2], etc.]:\n${docSources
+        ? `\n\n[Uploaded Documents]: ${docInventory}\n[Retrieved Documents Grounding — cite [S1], [S2], document name, and page numbers accurately. ${
+            payload.strict_rag
+              ? "STRICT PDF MODE: Answer ONLY from these excerpts; if not found here, state that the information is not available in the uploaded document(s)."
+              : "If answering about uploaded documents and the answer is absent, say it is not available in the uploaded document(s)."
+          }]:\n${docSources
             .map((s) => `[${s.tag}] (${s.filename}, p.${s.page_number}): ${s.content}`)
             .join("\n\n")}`
+        : payload.strict_rag
+        ? `\n\n[Uploaded Documents]: ${docInventory || "None"}\n[STRICT PDF MODE — NO MATCHING EXCERPTS]: Inform the user that this information is not available in their uploaded document(s). Do NOT invent answers.`
         : "";
       const userParts: any[] = [];
       if (payload.image_base64) {
@@ -1428,9 +1575,12 @@ export async function localStreamChat(
       answer = streamed.text;
       modelUsed = streamed.modelUsed;
     } else {
-      const smart = await buildSmartFallbackAnswer(payload.message || "", store.documents);
+      const smart = await buildSmartFallbackAnswer(payload.message || "", store.documents, {
+        strictRag: Boolean(payload.strict_rag),
+        history: historySlice,
+      });
       answer = smart.answer;
-      finalSources = smart.sources.length ? smart.sources : docSources;
+      finalSources = smart.sources;
       followups = smart.followups;
       modelUsed = "local-browser-solver";
       onEvent({ type: "chunk", content: answer });
@@ -1442,7 +1592,7 @@ export async function localStreamChat(
   }
 
   const latencySec = Number(((performance.now() - t0) / 1000).toFixed(2));
-  const estTokens = Math.max(12, Math.round((payload.message?.length || 0 + answer.length) / 4));
+  const estTokens = Math.max(12, Math.round(((payload.message?.length || 0) + answer.length) / 4));
 
   const telemetry = {
     latency_seconds: latencySec,

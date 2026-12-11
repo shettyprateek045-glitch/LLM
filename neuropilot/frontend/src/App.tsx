@@ -115,6 +115,8 @@ export function App() {
   const [selectedPersona, setSelectedPersona] = useState("default");
   const [isTemporary, setIsTemporary] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [ragRevision, setRagRevision] = useState(0);
+  const [strictRagSignal, setStrictRagSignal] = useState(0);
 
   // Fast persistent tab views to eliminate remount overhead and latency
   const [visitedTabs, setVisitedTabs] = useState<Set<string>>(new Set(["dashboard"]));
@@ -343,12 +345,22 @@ export function App() {
                   user={user}
                   externalSessionId={activeSessionId}
                   onSessionChange={setActiveSessionId}
+                  ragRevision={ragRevision}
+                  strictRagSignal={strictRagSignal}
+                  onDocumentsChanged={() => setRagRevision((r) => r + 1)}
                 />
               </div>
             )}
             {visitedTabs.has("knowledge") && (
               <div className={`flex-1 flex overflow-hidden w-full h-full ${currentTab === "knowledge" ? "" : "hidden"}`}>
-                <KnowledgePage onAskInChat={() => setCurrentTab("chat")} />
+                <KnowledgePage
+                  ragRevision={ragRevision}
+                  onDocumentsChanged={() => setRagRevision((r) => r + 1)}
+                  onAskInChat={() => {
+                    setStrictRagSignal((n) => n + 1);
+                    setCurrentTab("chat");
+                  }}
+                />
               </div>
             )}
             {visitedTabs.has("agents") && (

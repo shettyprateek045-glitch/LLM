@@ -58,6 +58,7 @@ class ChatMessageRequest(BaseModel):
     enable_tools: bool = True
     enable_web: bool = True
     enable_rag: bool = True
+    strict_rag: bool = False
     enable_privacy_shield: bool = True
     enable_verifier: bool = False
     image_base64: Optional[str] = None

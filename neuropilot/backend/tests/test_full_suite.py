@@ -318,4 +318,144 @@ def test_pdf_upload_and_retrieve_rag(auth_headers):
     assert len(results) >= 1
     assert any("ChromaDB" in r["content"] and r.get("filename") == "week3_guide.pdf" for r in results)
 
-    client.delete(f"/api/knowledge/documents/{doc_id}", headers=auth_headers)
+    # Replace existing PDF cleanly using replace_doc_id
+    stream_v2 = b"BT /F1 12 Tf 72 720 Td (NeuroPilot Updated Guide v2: Vector search latency is 45 ms.) Tj ET"
+    pdf_v2 = (
+        b"%PDF-1.4\n"
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+        b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n"
+        b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n"
+        b"4 0 obj << /Length " + str(len(stream_v2)).encode() + b" >> stream\n"
+        + stream_v2
+        + b"\nendstream endobj\n"
+        b"5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n"
+        b"xref\n0 6\n"
+        b"0000000000 65535 f \n"
+        b"0000000009 00000 n \n"
+        b"0000000058 00000 n \n"
+        b"0000000115 00000 n \n"
+        b"0000000241 00000 n \n"
+        b"trailer << /Size 6 /Root 1 0 R >>\nstartxref\n380\n%%EOF"
+    )
+    rep = client.post(
+        "/api/knowledge/upload",
+        files={"file": ("week3_guide_v2.pdf", pdf_v2, "application/pdf")},
+        data={"folder": "Week3", "replace_doc_id": doc_id},
+        headers=auth_headers,
+    )
+    assert rep.status_code == 200, rep.text
+    new_doc_id = rep.json()["id"]
+    assert new_doc_id != doc_id
+    # Old doc should be deleted
+    assert client.get(f"/api/knowledge/documents/{doc_id}", headers=auth_headers).status_code == 404
+
+    client.delete(f"/api/knowledge/documents/{new_doc_id}", headers=auth_headers)
+
+
+def test_pdf_error_handling_empty_corrupted_encrypted(auth_headers):
+    from pypdf import PdfWriter
+    import io
+
+    # 1. Empty 0-byte PDF
+    r_empty = client.post(
+        "/api/knowledge/upload",
+        files={"file": ("empty.pdf", b"", "application/pdf")},
+        headers=auth_headers,
+    )
+    assert r_empty.status_code == 400
+    assert "empty" in r_empty.json()["detail"].lower()
+
+    # 2. Corrupted PDF bytes
+    r_bad = client.post(
+        "/api/knowledge/upload",
+        files={"file": ("corrupted.pdf", b"not-a-valid-pdf-stream-%%%!!", "application/pdf")},
+        headers=auth_headers,
+    )
+    assert r_bad.status_code == 400
+    assert "corrupted" in r_bad.json()["detail"].lower() or "extraction failed" in r_bad.json()["detail"].lower()
+
+    # 3. Password-protected / encrypted PDF
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    writer.encrypt("secret123")
+    buf = io.BytesIO()
+    writer.write(buf)
+    r_enc = client.post(
+        "/api/knowledge/upload",
+        files={"file": ("locked.pdf", buf.getvalue(), "application/pdf")},
+        headers=auth_headers,
+    )
+    assert r_enc.status_code == 400
+    assert "password" in r_enc.json()["detail"].lower()
+
+
+def test_strict_rag_multi_doc_chat_grounding(auth_headers, monkeypatch):
+    from pathlib import Path
+    from app.ai.llm import LLMClient
+
+    captured_prompts = []
+
+    def fake_stream(self, context_msgs, *args, **kwargs):
+        captured_prompts.append(context_msgs)
+        combined = " ".join(m.get("content", "") for m in context_msgs)
+        if "[NO RELEVANT PASSAGES FOUND]" in combined:
+            yield ("text", "The uploaded document(s) do not contain information to answer that question.")
+        else:
+            yield ("text", "Both uploaded PDFs discuss AI foundations [S1] and Hybrid RAG architecture [S2].")
+
+    monkeypatch.setattr(LLMClient, "stream", fake_stream)
+
+    data_dir = Path(__file__).resolve().parents[2] / "data"
+    pdf1 = (data_dir / "ai_handbook_sample.pdf").read_bytes()
+    pdf2 = (data_dir / "rag_architecture_notes.pdf").read_bytes()
+
+    r1 = client.post(
+        "/api/knowledge/upload",
+        files={"file": ("ai_handbook_sample.pdf", pdf1, "application/pdf")},
+        data={"folder": "Week3"},
+        headers=auth_headers,
+    )
+    r2 = client.post(
+        "/api/knowledge/upload",
+        files={"file": ("rag_architecture_notes.pdf", pdf2, "application/pdf")},
+        data={"folder": "Week3"},
+        headers=auth_headers,
+    )
+    assert r1.status_code == 200 and r2.status_code == 200
+    d1, d2 = r1.json()["id"], r2.json()["id"]
+
+    # 1. Compare both PDFs
+    resp_cmp = client.post(
+        "/api/chat/send",
+        json={
+            "message": "Compare both uploaded PDF documents",
+            "enable_rag": True,
+            "strict_rag": True,
+            "is_temporary": True,
+        },
+        headers=auth_headers,
+    )
+    assert resp_cmp.status_code == 200
+    cmp_prompt_txt = " ".join(m.get("content", "") for m in captured_prompts[-1])
+    assert "ai_handbook_sample.pdf" in cmp_prompt_txt
+    assert "rag_architecture_notes.pdf" in cmp_prompt_txt
+
+    # 2. Unavailable trivia question in strict_rag mode
+    resp_unavail = client.post(
+        "/api/chat/send",
+        json={
+            "message": "What is the capital of Japan?",
+            "enable_rag": True,
+            "strict_rag": True,
+            "is_temporary": True,
+        },
+        headers=auth_headers,
+    )
+    assert resp_unavail.status_code == 200
+    assert "not available" in resp_unavail.text.lower() or "do not contain" in resp_unavail.text.lower()
+    unavail_prompt_txt = " ".join(m.get("content", "") for m in captured_prompts[-1])
+    assert "[NO RELEVANT PASSAGES FOUND]" in unavail_prompt_txt
+
+    client.delete(f"/api/knowledge/documents/{d1}", headers=auth_headers)
+    client.delete(f"/api/knowledge/documents/{d2}", headers=auth_headers)
+

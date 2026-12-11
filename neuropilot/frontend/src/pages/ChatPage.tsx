@@ -28,6 +28,8 @@ import {
   Trash2,
   Key,
   X,
+  FileText,
+  Plus,
 } from "lucide-react";
 import {
   apiFetch,
@@ -62,6 +64,9 @@ interface ChatPageProps {
   user: any;
   externalSessionId?: string | null;
   onSessionChange?: (id: string | null) => void;
+  ragRevision?: number;
+  strictRagSignal?: number;
+  onDocumentsChanged?: () => void;
 }
 
 export const ChatPage: React.FC<ChatPageProps> = ({
@@ -71,6 +76,9 @@ export const ChatPage: React.FC<ChatPageProps> = ({
   user,
   externalSessionId,
   onSessionChange,
+  ragRevision = 0,
+  strictRagSignal = 0,
+  onDocumentsChanged,
 }) => {
   const [messages, setMessages] = useState<any[]>([]);
   const [input, setInput] = useState("");
@@ -80,7 +88,10 @@ export const ChatPage: React.FC<ChatPageProps> = ({
   const [sessions, setSessions] = useState<any[]>([]);
   const [imageAttachment, setImageAttachment] = useState<{ base64: string; mime: string } | null>(null);
   const [docUploadStatus, setDocUploadStatus] = useState<string | null>(null);
+  const [docUploadError, setDocUploadError] = useState(false);
   const [docUploading, setDocUploading] = useState(false);
+  const [knowledgeDocs, setKnowledgeDocs] = useState<any[]>([]);
+  const [strictRag, setStrictRag] = useState(false);
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
 
@@ -101,6 +112,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
   const baseTextRef = useRef("");
   const isStreamingRef = useRef(false);
   const sessionIdRef = useRef<string | null>(null);
+  const chatFileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     sessionIdRef.current = sessionId;
@@ -115,13 +127,34 @@ export const ChatPage: React.FC<ChatPageProps> = ({
     }
   };
 
+  const loadKnowledgeDocs = async () => {
+    try {
+      const docs = await apiFetch("/knowledge/documents", { noCache: true });
+      setKnowledgeDocs(Array.isArray(docs) ? docs : []);
+    } catch {
+      setKnowledgeDocs([]);
+    }
+  };
+
   useEffect(() => {
     setSessionId(null);
     sessionIdRef.current = null;
     setMessages([]);
     loadSessions(false, false);
     checkAiConnection();
+    loadKnowledgeDocs();
   }, [user?.id]);
+
+  useEffect(() => {
+    loadKnowledgeDocs();
+  }, [ragRevision]);
+
+  useEffect(() => {
+    if (strictRagSignal > 0) {
+      setStrictRag(true);
+      loadKnowledgeDocs();
+    }
+  }, [strictRagSignal]);
 
   useEffect(() => {
     if (isStreamingRef.current) return;
@@ -228,6 +261,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({
           enable_tools: true,
           enable_web: true,
           enable_rag: true,
+          strict_rag: strictRag,
           enable_privacy_shield: true,
           enable_verifier: true,
           image_base64: imgData?.base64,
@@ -374,41 +408,84 @@ export const ChatPage: React.FC<ChatPageProps> = ({
   };
 
   const handleAttachmentUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files || []);
     e.target.value = "";
-    if (!file) return;
+    if (!files.length) return;
 
-    if (file.type.startsWith("image/")) {
+    const first = files[0];
+    if (files.length === 1 && first.type.startsWith("image/")) {
       const reader = new FileReader();
       reader.onload = () => {
         const res = reader.result as string;
         const base64 = res.split(",")[1];
-        setImageAttachment({ base64, mime: file.type });
+        setImageAttachment({ base64, mime: first.type });
       };
-      reader.readAsDataURL(file);
+      reader.readAsDataURL(first);
       return;
     }
 
-    // Document upload directly into Hybrid RAG (PDF, DOCX, TXT, MD, CSV, JSON, Code)
+    // Upload one or multiple documents directly into Hybrid RAG (PDF, DOCX, TXT, MD, CSV, JSON, Code)
     setDocUploading(true);
-    setDocUploadStatus(`Processing "${file.name}" for RAG...`);
+    setDocUploadError(false);
+    setDocUploadStatus(
+      files.length > 1
+        ? `Processing ${files.length} files for Hybrid RAG...`
+        : `Processing "${first.name}" for RAG...`
+    );
+
+    let successCount = 0;
+    let totalChunks = 0;
+    let lastUploaded: any = null;
+    const errors: string[] = [];
+
+    for (const file of files) {
+      if (file.type.startsWith("image/")) continue;
+      try {
+        const formData = new FormData();
+        formData.append("file", file);
+        formData.append("folder", "ChatUploads");
+        const uploaded = await apiFetch("/knowledge/upload", {
+          method: "POST",
+          body: formData,
+        });
+        successCount++;
+        totalChunks += Number(uploaded?.chunk_count || 0);
+        lastUploaded = uploaded;
+      } catch (err: any) {
+        errors.push(`${file.name}: ${err.message || "Could not process document"}`);
+      }
+    }
+
+    if (successCount > 0) {
+      setStrictRag(true);
+      await loadKnowledgeDocs();
+      onDocumentsChanged?.();
+      const okMsg =
+        successCount === 1 && lastUploaded
+          ? `Indexed "${lastUploaded.filename || first.name}" (${lastUploaded.chunk_count || 1} chunk${
+              (lastUploaded.chunk_count || 1) === 1 ? "" : "s"
+            }) — PDF-Only Grounding active`
+          : `Indexed ${successCount} documents (${totalChunks} chunks) — PDF-Only Grounding active`;
+      setDocUploadError(errors.length > 0);
+      setDocUploadStatus(errors.length ? `${okMsg} | Errors: ${errors.join("; ")}` : okMsg);
+    } else if (errors.length) {
+      setDocUploadError(true);
+      setDocUploadStatus(`Upload failed: ${errors.join("; ")}`);
+    }
+
+    setDocUploading(false);
+  };
+
+  const handleRemoveKnowledgeDoc = async (docId: string, filename?: string) => {
     try {
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("folder", "ChatUploads");
-      const uploaded = await apiFetch("/knowledge/upload", {
-        method: "POST",
-        body: formData,
-      });
-      setDocUploadStatus(
-        `Indexed "${uploaded.filename || file.name}" (${uploaded.chunk_count || 1} chunk${
-          (uploaded.chunk_count || 1) === 1 ? "" : "s"
-        }) — Ask questions about it below`
-      );
+      await apiFetch(`/knowledge/documents/${docId}`, { method: "DELETE" });
+      await loadKnowledgeDocs();
+      onDocumentsChanged?.();
+      setDocUploadError(false);
+      setDocUploadStatus(`Removed "${filename || "document"}" from workspace`);
     } catch (err: any) {
-      setDocUploadStatus(`Upload failed: ${err.message || "Could not process document"}`);
-    } finally {
-      setDocUploading(false);
+      setDocUploadError(true);
+      setDocUploadStatus(err.message || "Failed to remove document");
     }
   };
 
@@ -830,7 +907,31 @@ export const ChatPage: React.FC<ChatPageProps> = ({
               </span>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setStrictRag((prev) => !prev)}
+              className={`px-2 py-1 rounded-full border flex items-center gap-1.5 text-[11px] font-medium transition-colors duration-75 ${
+                strictRag
+                  ? "bg-brand-cyan/15 border-brand-cyan/50 text-brand-cyan hover:bg-brand-cyan/25"
+                  : "bg-navy-800 border-slate-700/60 text-slate-300 hover:text-white"
+              }`}
+              title="Strict PDF Grounding: only answer from uploaded PDFs and explicitly state when information is missing"
+            >
+              <FileText size={11} />
+              <span>{strictRag ? "PDF-Only On" : "PDF-Only Off"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={createNewSession}
+              disabled={streaming || councilLoading}
+              className="px-2 py-1 bg-navy-800 hover:bg-slate-800 text-slate-300 hover:text-white rounded border border-slate-700/60 flex items-center gap-1 text-[11px] transition-colors duration-75 shadow-xs disabled:opacity-40"
+              title="Start a Fresh Conversation Session"
+            >
+              <Plus size={11} /> New Chat
+            </button>
+
             <button
               type="button"
               onClick={() => setShowConnectModal((prev) => !prev)}
@@ -1167,14 +1268,61 @@ export const ChatPage: React.FC<ChatPageProps> = ({
               </div>
             </div>
 
+            {knowledgeDocs.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                <span className="text-slate-400 font-medium flex items-center gap-1 mr-1">
+                  <FileText size={11} className="text-brand-cyan" /> Active PDFs ({knowledgeDocs.length}):
+                </span>
+                {knowledgeDocs.map((d) => (
+                  <span
+                    key={d.id}
+                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-navy-800 border border-slate-700/80 text-slate-200 max-w-[200px]"
+                    title={`${d.filename} (${d.chunk_count} chunks)`}
+                  >
+                    <span className="truncate">{d.filename}</span>
+                    <span className="text-[10px] text-slate-400 shrink-0">({d.chunk_count})</span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveKnowledgeDoc(String(d.id), d.filename)}
+                      className="text-slate-400 hover:text-rose-400 shrink-0"
+                      title={`Remove ${d.filename}`}
+                    >
+                      <X size={11} />
+                    </button>
+                  </span>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => chatFileInputRef.current?.click()}
+                  disabled={docUploading}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-brand-blue/15 hover:bg-brand-blue/25 border border-brand-blue/40 text-brand-cyan text-[10px] font-semibold"
+                >
+                  <Plus size={10} /> Upload PDF
+                </button>
+              </div>
+            )}
+
             {docUploadStatus && (
-              <div className="p-2 bg-navy-800 rounded-lg border border-slate-700 flex items-center justify-between w-max max-w-full gap-3">
-                <span className="text-xs text-brand-cyan font-medium truncate">
-                  📄 {docUploadStatus}
+              <div
+                className={`p-2 rounded-lg border flex items-center justify-between w-max max-w-full gap-3 ${
+                  docUploadError
+                    ? "bg-red-500/10 border-red-500/40"
+                    : "bg-navy-800 border-slate-700"
+                }`}
+              >
+                <span
+                  className={`text-xs font-medium truncate ${
+                    docUploadError ? "text-red-400" : "text-brand-cyan"
+                  }`}
+                >
+                  {docUploadError ? "⚠️" : "📄"} {docUploadStatus}
                 </span>
                 <button
                   type="button"
-                  onClick={() => setDocUploadStatus(null)}
+                  onClick={() => {
+                    setDocUploadStatus(null);
+                    setDocUploadError(false);
+                  }}
                   className="text-slate-400 hover:text-white text-xs font-bold shrink-0"
                 >
                   ✕
@@ -1201,7 +1349,9 @@ export const ChatPage: React.FC<ChatPageProps> = ({
               >
                 <Paperclip size={18} />
                 <input
+                  ref={chatFileInputRef}
                   type="file"
+                  multiple
                   accept=".pdf,.docx,.txt,.md,.csv,.json,.py,image/png,image/jpeg,image/webp"
                   onChange={handleAttachmentUpload}
                   disabled={docUploading}

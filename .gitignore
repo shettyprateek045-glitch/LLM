@@ -38,6 +38,9 @@ ENV/
 chroma_db/
 chroma_data/
 data/
+!neuropilot/data/
+neuropilot/data/*
+!neuropilot/data/*.pdf
 uploads/
 
 # Node & Frontend

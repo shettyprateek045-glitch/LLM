@@ -182,8 +182,19 @@ def send_chat_message(
         lang_name, native_name = target_lang
         system_prompt += f"\n\nCRITICAL LANGUAGE MANDATE: You MUST answer the user strictly and entirely in {lang_name} ({native_name}). Do not revert to English. Ensure all explanations and vocabulary are fluent, authentic {native_name}."
 
-    # Chart & Diagram Directive (for rich interactive charts)
-    system_prompt += "\n\nVISUALIZATION CAPABILITY: Whenever the user asks for data comparisons, distributions, roadmaps, or architectures, you may include a Mermaid diagram block (```mermaid ... ```) or Chart JSON block (```json:chart {\"type\": \"bar|line|pie\", \"title\": \"...\", \"labels\": [...], \"values\": [...]} ```)."
+    # Chart & Diagram Directive (skip chart prompts during strict/document comparison queries so text citations aren't cut off)
+    is_doc_query = bool(
+        req.strict_rag
+        or route_info.get("type") == "document_analysis"
+        or any(
+            kw in sanitized_text.lower()
+            for kw in ("document", "pdf", "uploaded", "chapter", "page", "conclusion", "according to", "file", "both doc")
+        )
+    )
+    if not is_doc_query:
+        system_prompt += "\n\nVISUALIZATION CAPABILITY: Whenever the user asks for numeric data comparisons or architectures, you may include a Mermaid diagram block (```mermaid ... ```) or Chart JSON block (```json:chart {\"type\": \"bar|line|pie\", \"title\": \"...\", \"labels\": [...], \"values\": [...]} ```)."
+    else:
+        system_prompt += "\n\nDOCUMENT COMPARISON FORMAT: When comparing uploaded documents, write a concise structured Markdown summary or Markdown comparison table citing [S1], [S2], etc. with page numbers. Do NOT generate synthetic numeric bar charts for qualitative text."
     
     # Retrieve user memories
     if not req.is_temporary:
@@ -197,15 +208,31 @@ def send_chat_message(
 
     context_msgs.append({"role": "system", "content": system_prompt})
 
-    # Retrieve RAG passages if enabled (skip expensive index build if user has no chunks)
+    # Build branch history BEFORE RAG so follow-up questions retain prior document topic context
+    branch_history = []
+    if session and parent_id:
+        session_msgs = (
+            db.query(Message)
+            .filter(Message.session_id == session.id, Message.user_id == current_user.id)
+            .all()
+        )
+        msg_by_id = {m.id: m for m in session_msgs}
+        curr = msg_by_id.get(parent_id)
+        visited_ids = set()
+        while curr and curr.id not in visited_ids:
+            visited_ids.add(curr.id)
+            branch_history.append({"role": curr.role, "content": curr.content})
+            curr = msg_by_id.get(curr.parent_id) if curr.parent_id else None
+        branch_history.reverse()
+
+    # Retrieve RAG passages if enabled
     sources = []
-    if req.enable_rag and not req.is_temporary:
+    if req.enable_rag:
         has_chunks = db.query(DocumentChunk.id).filter(DocumentChunk.user_id == current_user.id).first()
         if has_chunks:
-            doc_names = {
-                d.id: d.filename
-                for d in db.query(Document).filter(Document.user_id == current_user.id).all()
-            }
+            uploaded_docs = db.query(Document).filter(Document.user_id == current_user.id).all()
+            doc_names = {d.id: d.filename for d in uploaded_docs}
+            doc_inventory = ", ".join(f"{d.filename} ({d.chunk_count} chunks)" for d in uploaded_docs)
             all_chunks = db.query(DocumentChunk).filter(DocumentChunk.user_id == current_user.id).all()
             chunk_dicts = [
                 {
@@ -218,37 +245,75 @@ def send_chat_message(
                 for c in all_chunks
             ]
             if chunk_dicts:
+                # Expand short follow-up questions with prior turn context for better retrieval
+                retrieval_query = sanitized_text
+                is_followup = len(sanitized_text.split()) <= 12 and any(
+                    w in sanitized_text.lower()
+                    for w in ("it", "that", "this", "more", "detail", "point", "second", "first", "third", "which page", "elaborate", "explain further")
+                )
+                if is_followup and branch_history:
+                    recent_context = " ".join(m["content"][:220] for m in branch_history[-2:])
+                    retrieval_query = f"{sanitized_text} {recent_context}"
+
                 rag = HybridRAG(user_id=current_user.id, all_user_chunks=chunk_dicts)
-                sources = rag.search(sanitized_text, top_k=5)
+                candidates = rag.search(retrieval_query, top_k=6)
+
+                # Filter out completely unrelated vector matches under Strict PDF Grounding
+                if req.strict_rag and candidates:
+                    is_overview_q = any(
+                        kw in sanitized_text.lower()
+                        for kw in ("topic", "subject", "summary", "summarize", "overview", "compare", "difference", "about", "contents")
+                    )
+                    if not is_overview_q:
+                        filtered = [
+                            s for s in candidates
+                            if (s.get("bm25_score") or 0) > 0 or (s.get("vector_distance") is not None and s.get("vector_distance", 1.0) <= 0.72)
+                        ]
+                        candidates = filtered
+
+                sources = candidates
                 if sources:
                     passages_str = "\n\n".join(
                         f"[{s['tag']}] ({s.get('filename', 'Document')}{', p.' + str(s['page_number']) if s.get('page_number') else ''}):\n{s['content']}"
                         for s in sources
                     )
+                    strict_note = (
+                        "\nSTRICT DOCUMENT GROUNDING IS ENABLED: Answer ONLY from the excerpts above. "
+                        "If the retrieved excerpts do NOT contain the answer to the user's question (including general-knowledge trivia unrelated to the PDFs), "
+                        "reply clearly: 'The uploaded document(s) do not contain information to answer that question.' "
+                        "Do NOT invent or substitute outside facts."
+                        if is_doc_query
+                        else "\nIf the question is clearly about the uploaded documents and the answer is absent above, state that it is not found in the documents rather than guessing."
+                    )
                     context_msgs.append({
                         "role": "system",
                         "content": (
-                            "[Retrieved Documents Grounding — answer based on the following document excerpts and cite [S1], [S2], etc. accurately]:\n"
+                            f"[Uploaded Documents in Knowledge Base]: {doc_inventory}\n\n"
+                            f"[Retrieved Documents Grounding — cite [S1], [S2], filename, and page numbers accurately]:\n"
                             f"{passages_str}"
+                            f"{strict_note}"
                         ),
                     })
+                elif req.strict_rag or is_doc_query:
+                    context_msgs.append({
+                        "role": "system",
+                        "content": (
+                            f"[Uploaded Documents in Knowledge Base]: {doc_inventory}\n"
+                            "[NO RELEVANT PASSAGES FOUND]: The user's query did not match content in their uploaded document(s). "
+                            "Explicitly inform the user that the requested information is not available in the uploaded document(s). Do NOT invent an answer."
+                        ),
+                    })
+        elif req.strict_rag:
+            context_msgs.append({
+                "role": "system",
+                "content": (
+                    "[Strict PDF Mode Active — Zero Documents Uploaded]: The user enabled Strict PDF Grounding but has no uploaded documents yet. "
+                    "Politely ask them to upload a PDF first or switch off PDF-Only mode."
+                ),
+            })
 
-    # Add historical branch messages in a single query instead of N+1 selects
-    if session and parent_id:
-        session_msgs = (
-            db.query(Message)
-            .filter(Message.session_id == session.id, Message.user_id == current_user.id)
-            .all()
-        )
-        msg_by_id = {m.id: m for m in session_msgs}
-        branch_history = []
-        curr = msg_by_id.get(parent_id)
-        visited_ids = set()
-        while curr and curr.id not in visited_ids:
-            visited_ids.add(curr.id)
-            branch_history.append({"role": curr.role, "content": curr.content})
-            curr = msg_by_id.get(curr.parent_id) if curr.parent_id else None
-        branch_history.reverse()
+    # Add historical branch messages
+    if branch_history:
         context_msgs.extend(branch_history[-10:])
 
     # User message

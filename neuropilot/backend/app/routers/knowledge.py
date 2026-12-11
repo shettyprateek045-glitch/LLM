@@ -25,10 +25,12 @@ router = APIRouter(prefix="/knowledge", tags=["Knowledge Base & RAG"])
 async def upload_document(
     file: UploadFile = File(...),
     folder: str = Form("General"),
+    replace_doc_id: Optional[str] = Form(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ext = get_file_ext(file.filename)
+    filename = file.filename or "uploaded_document"
+    ext = get_file_ext(filename)
     if ext not in SUPPORTED_EXTS:
         raise HTTPException(
             status_code=400,
@@ -36,6 +38,11 @@ async def upload_document(
         )
 
     data = await file.read()
+    if not data or len(data.strip()) == 0:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Uploaded file '{filename}' is empty (0 bytes).",
+        )
     if len(data) > settings.MAX_UPLOAD_MB * 1024 * 1024:
         raise HTTPException(
             status_code=400,
@@ -44,7 +51,7 @@ async def upload_document(
 
     # 1. Extract pages
     try:
-        pages = extract_pages(file.filename, data)
+        pages = extract_pages(filename, data)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Text extraction failed: {e}")
 
@@ -61,11 +68,32 @@ async def upload_document(
             })
             chunk_index += 1
 
+    if not chunks_to_create:
+        raise HTTPException(
+            status_code=400,
+            detail=f"No text chunks could be extracted from '{filename}'.",
+        )
+
+    # Replace existing document cleanly if requested
+    if replace_doc_id:
+        old_doc = (
+            db.query(Document)
+            .filter(Document.id == replace_doc_id, Document.user_id == current_user.id)
+            .first()
+        )
+        if old_doc:
+            try:
+                VectorStore(current_user.id).delete_document(old_doc.id)
+            except Exception:
+                pass
+            db.delete(old_doc)
+            db.commit()
+
     # 3. Create Document DB record
     doc = Document(
         user_id=current_user.id,
         folder=folder or "General",
-        filename=file.filename,
+        filename=filename,
         file_type=ext.lstrip("."),
         size_bytes=len(data),
         chunk_count=len(chunks_to_create),

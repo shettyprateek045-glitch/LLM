@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Upload,
   FileText,
   Trash2,
+  RefreshCw,
   Layers,
   Search,
   CheckCircle,
@@ -18,16 +19,25 @@ import { apiFetch } from "../lib/api";
 
 interface KnowledgePageProps {
   onAskInChat?: () => void;
+  ragRevision?: number;
+  onDocumentsChanged?: () => void;
 }
 
-export const KnowledgePage: React.FC<KnowledgePageProps> = ({ onAskInChat }) => {
+export const KnowledgePage: React.FC<KnowledgePageProps> = ({
+  onAskInChat,
+  ragRevision = 0,
+  onDocumentsChanged,
+}) => {
   const [activeTab, setActiveTab] = useState<"library" | "compare">("library");
   const [documents, setDocuments] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedDoc, setSelectedDoc] = useState<any | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgressText, setUploadProgressText] = useState("");
+  const [replacingDocId, setReplacingDocId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const replaceInputRef = useRef<HTMLInputElement>(null);
 
   // RAG Retrieval Preview States
   const [searchQuery, setSearchQuery] = useState("");
@@ -48,7 +58,7 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ onAskInChat }) => 
 
   useEffect(() => {
     loadDocuments();
-  }, []);
+  }, [ragRevision]);
 
   const loadDocuments = async () => {
     try {
@@ -77,37 +87,106 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ onAskInChat }) => 
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (!files.length) return;
 
     setUploading(true);
+    setError("");
+    setSuccess("");
+
+    let uploadedCount = 0;
+    let totalChunks = 0;
+    const errors: string[] = [];
+    let lastUploadedDoc: any = null;
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      setUploadProgressText(
+        files.length > 1
+          ? `Processing file ${i + 1}/${files.length}: ${file.name}...`
+          : `Extracting text & generating embeddings for ${file.name}...`
+      );
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("folder", "General");
+      try {
+        const doc = await apiFetch("/knowledge/upload", {
+          method: "POST",
+          body: formData,
+        });
+        uploadedCount++;
+        totalChunks += Number(doc?.chunk_count || 0);
+        lastUploadedDoc = doc;
+      } catch (err: any) {
+        errors.push(`${file.name}: ${err.message || "Upload failed"}`);
+      }
+    }
+
+    if (uploadedCount > 0) {
+      setSuccess(
+        uploadedCount === 1 && lastUploadedDoc
+          ? `✅ ${lastUploadedDoc.filename} successfully indexed (${lastUploadedDoc.chunk_count} chunk(s)) into Hybrid RAG.`
+          : `✅ Indexed ${uploadedCount} documents (${totalChunks} total chunks) into Hybrid RAG.`
+      );
+      if (lastUploadedDoc?.id) {
+        loadDocDetails(lastUploadedDoc.id);
+      }
+      await loadDocuments();
+      onDocumentsChanged?.();
+    }
+    if (errors.length) {
+      setError(errors.join(" | "));
+    }
+
+    setUploadProgressText("");
+    setUploading(false);
+  };
+
+  const handleReplaceFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    const targetDocId = replacingDocId;
+    setReplacingDocId(null);
+    if (!file || !targetDocId) return;
+
+    setUploading(true);
+    setUploadProgressText(`Replacing document with ${file.name}...`);
     setError("");
     setSuccess("");
 
     const formData = new FormData();
     formData.append("file", file);
     formData.append("folder", "General");
+    formData.append("replace_doc_id", targetDocId);
 
     try {
-      await apiFetch("/knowledge/upload", {
+      const doc = await apiFetch("/knowledge/upload", {
         method: "POST",
         body: formData,
       });
-      setSuccess(`✅ ${file.name} successfully indexed into Hybrid RAG.`);
-      loadDocuments();
+      setSuccess(`✅ Replaced document cleanly with ${doc.filename} (${doc.chunk_count} chunks).`);
+      setSelectedDoc(null);
+      if (doc?.id) loadDocDetails(doc.id);
+      await loadDocuments();
+      onDocumentsChanged?.();
     } catch (err: any) {
-      setError(err.message || "Upload failed");
+      setError(err.message || "Document replacement failed");
     } finally {
+      setUploadProgressText("");
       setUploading(false);
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this document and its embeddings?")) return;
+  const handleDelete = async (id: string, filename?: string) => {
     try {
       await apiFetch(`/knowledge/documents/${id}`, { method: "DELETE" });
-      setSelectedDoc(null);
-      loadDocuments();
+      if (selectedDoc?.id === id) setSelectedDoc(null);
+      if (doc1Id === id) setDoc1Id("");
+      if (doc2Id === id) setDoc2Id("");
+      setSuccess(`🗑️ Removed ${filename || "document"} and its vector embeddings.`);
+      await loadDocuments();
+      onDocumentsChanged?.();
     } catch (e: any) {
       setError(e.message);
     }
@@ -202,10 +281,20 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ onAskInChat }) => 
 
         {uploading && (
           <span className="text-xs text-brand-cyan animate-pulse flex items-center gap-1">
-            <Sparkles size={13} /> Indexing vector embeddings...
+            <Sparkles size={13} /> {uploadProgressText || "Indexing vector embeddings..."}
           </span>
         )}
       </div>
+
+      {/* Hidden Replace Input */}
+      <input
+        ref={replaceInputRef}
+        type="file"
+        accept=".pdf,.docx,.txt,.md,.csv,.py,.json,.png,.jpg"
+        onChange={handleReplaceFile}
+        disabled={uploading}
+        className="hidden"
+      />
 
       {error && (
         <div className="p-2.5 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 text-xs flex items-center gap-2">
@@ -235,11 +324,12 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ onAskInChat }) => 
               </span>
             </div>
 
-            {/* Upload Button */}
+            {/* Upload Button (Single or Multiple PDFs) */}
             <label className="w-full py-2.5 px-3 mb-4 bg-brand-blue/20 hover:bg-brand-blue/30 border border-brand-blue/40 text-brand-cyan rounded-xl text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-all shadow-sm">
-              <Upload size={14} /> {uploading ? "Processing PDF & Indexing..." : "Upload PDF / Document"}
+              <Upload size={14} /> {uploading ? "Processing PDF(s)..." : "Upload PDF / Document(s)"}
               <input
                 type="file"
+                multiple
                 accept=".pdf,.docx,.txt,.md,.csv,.py,.json,.png,.jpg"
                 onChange={handleFileUpload}
                 disabled={uploading}
@@ -267,16 +357,31 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({ onAskInChat }) => 
                       {d.chunk_count} chunks · {(d.size_bytes / 1024).toFixed(1)} KB
                     </p>
                   </div>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleDelete(d.id);
-                    }}
-                    className="text-slate-500 hover:text-rose-400 p-1 opacity-0 group-hover:opacity-100 transition-opacity"
-                    title="Delete Document"
-                  >
-                    <Trash2 size={13} />
-                  </button>
+                  <div className="flex items-center gap-1 opacity-75 group-hover:opacity-100 transition-opacity shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setReplacingDocId(String(d.id));
+                        replaceInputRef.current?.click();
+                      }}
+                      className="text-slate-400 hover:text-brand-cyan p-1 rounded"
+                      title="Replace Document"
+                    >
+                      <RefreshCw size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDelete(d.id, d.filename);
+                      }}
+                      className="text-slate-400 hover:text-rose-400 p-1 rounded"
+                      title="Delete Document"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
