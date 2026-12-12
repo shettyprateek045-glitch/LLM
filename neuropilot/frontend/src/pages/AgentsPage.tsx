@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Bot, Play, CheckCircle2, Clock, Terminal, ShieldCheck, ArrowRight, Layers } from "lucide-react";
-import { getApiBase, getToken } from "../lib/api";
-import { isLocalToken, localStreamChat } from "../lib/localFallback";
+import { getApiBase, getToken, isSlateDirectStaticHost } from "../lib/api";
+import { isLocalToken, localRunMultiAgentPipeline } from "../lib/localFallback";
 
 export const AgentsPage: React.FC = () => {
   const [task, setTask] = useState("");
@@ -11,26 +11,12 @@ export const AgentsPage: React.FC = () => {
   const [error, setError] = useState("");
 
   const runLocalAgentsFallback = async () => {
-    setEvents([{ agent: "Planner", action: "Decomposing goal & delegating sub-tasks..." }]);
-    let collected = "";
-    await localStreamChat(
-      {
-        message: `Act as a multi-agent team (Planner, Researcher, Synthesizer) to solve:\n\n${task}`,
-        session_id: null,
-      },
-      (ev) => {
-        if (ev.type === "token" && ev.token) {
-          collected += ev.token;
-        } else if (ev.type === "done") {
-          setEvents((prev) => [
-            ...prev,
-            { agent: "Researcher", action: "Gathered key technical signals and workspace context." },
-            { agent: "Synthesizer", action: "Compiled final structured deliverable." },
-          ]);
-          setFinalAnswer(collected || ev.content || "Completed.");
-        }
+    await localRunMultiAgentPipeline(task, (ev) => {
+      setEvents((prev) => [...prev, ev]);
+      if (ev.type === "final") {
+        setFinalAnswer(ev.final_answer);
       }
-    );
+    });
   };
 
   const handleRunAgents = async () => {
@@ -45,7 +31,7 @@ export const AgentsPage: React.FC = () => {
     const base = getApiBase();
 
     try {
-      if (isLocalToken(token)) {
+      if (isSlateDirectStaticHost() || isLocalToken(token)) {
         await runLocalAgentsFallback();
         return;
       }

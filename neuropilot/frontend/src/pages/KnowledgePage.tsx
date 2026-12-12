@@ -388,10 +388,10 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({
           </div>
 
           {/* Document Chunks Inspector & Hybrid RAG Retriever Right Canvas */}
-          <div className="flex-1 bg-navy-900 border border-slate-800 rounded-2xl flex flex-col p-6 shadow-sm overflow-hidden gap-4">
+          <div className="flex-1 min-w-0 bg-navy-900 border border-slate-800 rounded-2xl flex flex-col p-6 shadow-sm overflow-hidden gap-4">
             {/* Interactive RAG Retrieval Bar */}
-            <form onSubmit={handleRetrieveSearch} className="flex items-center gap-2">
-              <div className="flex-1 flex items-center gap-2 bg-navy-950/90 border border-slate-700/80 rounded-xl px-3 py-2 focus-within:border-brand-blue">
+            <form onSubmit={handleRetrieveSearch} className="flex flex-wrap items-center gap-2">
+              <div className="flex-1 min-w-[200px] flex items-center gap-2 bg-navy-950/90 border border-slate-700/80 rounded-xl px-3 py-2 focus-within:border-brand-blue">
                 <Search size={14} className="text-brand-cyan shrink-0" />
                 <input
                   type="text"
@@ -623,8 +623,114 @@ export const KnowledgePage: React.FC<KnowledgePageProps> = ({
                   </button>
                 </div>
 
-                <div className="p-5 bg-navy-950/70 border border-slate-800 rounded-xl leading-relaxed text-sm text-slate-200 whitespace-pre-wrap font-sans">
-                  {compareResult.report_markdown}
+                <div className="p-5 bg-navy-950/70 border border-slate-800 rounded-xl leading-relaxed text-sm text-slate-200 font-sans space-y-2">
+                  {(() => {
+                    const renderInline = (txt: string) =>
+                      txt.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g).map((tok, tIdx) => {
+                        if (tok.startsWith("**") && tok.endsWith("**")) {
+                          return <strong key={tIdx} className="font-semibold text-white">{tok.slice(2, -2)}</strong>;
+                        }
+                        if (tok.startsWith("`") && tok.endsWith("`")) {
+                          return (
+                            <code key={tIdx} className="px-1.5 py-0.5 rounded bg-navy-900 border border-slate-700/70 text-brand-cyan text-xs font-mono">
+                              {tok.slice(1, -1)}
+                            </code>
+                          );
+                        }
+                        if (tok.startsWith("*") && tok.endsWith("*") && tok.length > 2) {
+                          return <em key={tIdx} className="italic text-slate-300">{tok.slice(1, -1)}</em>;
+                        }
+                        return tok;
+                      });
+
+                    const lines = compareResult.report_markdown.split("\n");
+                    const nodes: React.ReactNode[] = [];
+                    let idx = 0;
+                    while (idx < lines.length) {
+                      const line = lines[idx];
+                      if (
+                        line.trim().startsWith("|") &&
+                        line.trim().endsWith("|") &&
+                        idx + 1 < lines.length &&
+                        /^\s*\|(?:\s*:?-+:?\s*\|)+\s*$/.test(lines[idx + 1])
+                      ) {
+                        const splitRow = (r: string) => r.trim().slice(1, -1).split("|").map((c) => c.trim());
+                        const headers = splitRow(line);
+                        idx += 2;
+                        const rows: string[][] = [];
+                        while (idx < lines.length && lines[idx].trim().startsWith("|") && lines[idx].trim().endsWith("|")) {
+                          rows.push(splitRow(lines[idx]));
+                          idx++;
+                        }
+                        nodes.push(
+                          <div key={`tbl-${idx}`} className="my-3 overflow-x-auto rounded-lg border border-slate-700/60">
+                            <table className="w-full text-xs text-left border-collapse">
+                              <thead className="bg-navy-900 border-b border-slate-700/60">
+                                <tr>
+                                  {headers.map((h, hIdx) => (
+                                    <th key={hIdx} className="px-3 py-2 font-semibold text-white">
+                                      {renderInline(h)}
+                                    </th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {rows.map((cells, rIdx) => (
+                                  <tr key={rIdx} className="border-t border-slate-800 bg-navy-950/50">
+                                    {cells.map((cell, cIdx) => (
+                                      <td key={cIdx} className="px-3 py-2 text-slate-300 align-top">
+                                        {renderInline(cell)}
+                                      </td>
+                                    ))}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        );
+                        continue;
+                      }
+                      const hMatch = line.match(/^(#{1,3})\s+(.+)$/);
+                      if (hMatch) {
+                        const level = hMatch[1].length;
+                        nodes.push(
+                          <div
+                            key={`h-${idx}`}
+                            className={
+                              level === 1
+                                ? "text-base font-bold text-white pt-1 pb-1 border-b border-slate-800"
+                                : level === 2
+                                ? "text-sm font-bold text-brand-cyan pt-2"
+                                : "text-xs font-bold uppercase tracking-wider text-slate-300 pt-1.5"
+                            }
+                          >
+                            {renderInline(hMatch[2])}
+                          </div>
+                        );
+                      } else if (/^[-*]\s+/.test(line.trim())) {
+                        nodes.push(
+                          <div key={`li-${idx}`} className="flex items-start gap-2 text-xs text-slate-300 pl-2">
+                            <span className="text-brand-cyan mt-0.5">•</span>
+                            <span className="flex-1">{renderInline(line.trim().slice(2))}</span>
+                          </div>
+                        );
+                      } else if (line.trim().startsWith(">")) {
+                        nodes.push(
+                          <div key={`bq-${idx}`} className="pl-3 border-l-2 border-brand-blue/50 text-xs text-slate-300 italic">
+                            {renderInline(line.trim().slice(1).trim())}
+                          </div>
+                        );
+                      } else if (line.trim()) {
+                        nodes.push(
+                          <p key={`p-${idx}`} className="text-xs text-slate-300 leading-relaxed">
+                            {renderInline(line)}
+                          </p>
+                        );
+                      }
+                      idx++;
+                    }
+                    return nodes;
+                  })()}
                 </div>
               </div>
             ) : (

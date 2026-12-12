@@ -642,3 +642,127 @@ export function buildExtractiveDocumentAnswer(
     `${sourcesList}`
   );
 }
+
+/**
+ * Generate a full semantic & lexical Cross-Document Diff Matrix completely locally in the browser.
+ */
+export function buildLocalDocumentComparison(d1: any, d2: any, focusTopic?: string): string {
+  const chunks1 = d1?.chunks || [];
+  const chunks2 = d2?.chunks || [];
+  const text1 = chunks1.map((c: any) => String(c.content || "")).join(" ").trim();
+  const text2 = chunks2.map((c: any) => String(c.content || "")).join(" ").trim();
+
+  const vec1 = computeLocalEmbedding(text1);
+  const vec2 = computeLocalEmbedding(text2);
+  const simPct = Math.max(0, Math.min(100, Math.round(cosineSimilarity(vec1, vec2) * 100)));
+
+  const countWords = (txt: string) => txt.split(/\s+/).filter(Boolean).length;
+  const maxPage = (chunks: any[], doc: any) =>
+    doc?.page_count ||
+    chunks.reduce((m: number, c: any) => Math.max(m, Number(c.page_number || 1)), 1);
+
+  const pages1 = maxPage(chunks1, d1);
+  const pages2 = maxPage(chunks2, d2);
+  const words1 = countWords(text1);
+  const words2 = countWords(text2);
+
+  const termCounts = (txt: string) => {
+    const map = new Map<string, number>();
+    for (const tok of tokenizeRag(txt)) {
+      if (!DOC_META_WORDS.has(tok) && tok.length > 2) {
+        map.set(tok, (map.get(tok) || 0) + 1);
+      }
+    }
+    return map;
+  };
+
+  const tf1 = termCounts(text1);
+  const tf2 = termCounts(text2);
+
+  const sharedTerms = Array.from(tf1.keys())
+    .filter((k) => tf2.has(k))
+    .sort((a, b) => (tf1.get(b)! + tf2.get(b)!) - (tf1.get(a)! + tf2.get(a)!))
+    .slice(0, 8);
+
+  const unique1 = Array.from(tf1.keys())
+    .filter((k) => !tf2.has(k))
+    .sort((a, b) => tf1.get(b)! - tf1.get(a)!)
+    .slice(0, 8);
+
+  const unique2 = Array.from(tf2.keys())
+    .filter((k) => !tf1.has(k))
+    .sort((a, b) => tf2.get(b)! - tf1.get(a)!)
+    .slice(0, 8);
+
+  const focusTokens = new Set(focusTopic ? extractTopicTokens(focusTopic) : []);
+  const pickKeySentences = (chunks: any[], ownUnique: Set<string>, docVec: number[]) => {
+    const scored: Array<{ score: number; text: string; page: number }> = [];
+    for (const c of chunks) {
+      const page = Number(c.page_number || 1);
+      for (const sent of splitSentencesSmart(String(c.content || ""))) {
+        if (sent.length < 24) continue;
+        const toks = tokenizeRag(sent);
+        let score = cosineSimilarity(computeLocalEmbedding(sent), docVec);
+        for (const t of toks) {
+          if (focusTokens.has(t)) score += 2.0;
+          if (ownUnique.has(t)) score += 0.35;
+        }
+        if (/\d/.test(sent)) score += 0.25;
+        scored.push({ score, text: sent.trim(), page });
+      }
+    }
+    scored.sort((a, b) => b.score - a.score);
+    const seen = new Set<string>();
+    const out: Array<{ text: string; page: number }> = [];
+    for (const item of scored) {
+      if (!seen.has(item.text)) {
+        seen.add(item.text);
+        out.push({ text: item.text, page: item.page });
+        if (out.length >= 3) break;
+      }
+    }
+    return out;
+  };
+
+  const highlights1 = pickKeySentences(chunks1, new Set(unique1), vec1);
+  const highlights2 = pickKeySentences(chunks2, new Set(unique2), vec2);
+
+  const sharedSet = new Set(sharedTerms);
+  const agreementSents1 = pickKeySentences(chunks1, sharedSet, vec2).slice(0, 2);
+  const agreementSents2 = pickKeySentences(chunks2, sharedSet, vec1).slice(0, 2);
+
+  const sanitizeCell = (s: string) => s.replace(/\|/g, "/").replace(/\n/g, " ").trim();
+
+  const f1Name = String(d1.filename || "Document A");
+  const f2Name = String(d2.filename || "Document B");
+
+  return (
+    `# Cross-Document Diff Matrix: ${f1Name} vs ${f2Name}\n\n` +
+    `## 1. Executive Summary & Semantic Alignment\n` +
+    `- **Cosine Semantic Similarity:** **${simPct}%** (${simPct >= 55 ? "High conceptual alignment" : simPct >= 25 ? "Moderate thematic overlap with complementary focus" : "Distinct domains & complementary coverage"})\n` +
+    `- **Scope Evaluated:** \`${f1Name}\` (${pages1} page(s), ${chunks1.length} chunk(s), ${words1} words) vs \`${f2Name}\` (${pages2} page(s), ${chunks2.length} chunk(s), ${words2} words)\n` +
+    `${focusTopic ? `- **Focus Lens:** ${focusTopic}\n` : ""}` +
+    `- **Shared Core Vocabulary (${sharedTerms.length}):** ${sharedTerms.length ? sharedTerms.map((t) => `\`${t}\``).join(", ") : "Limited direct lexical overlap; distinct terminology sets"}\n\n` +
+    `## 2. Key Points of Agreement & Common Ground\n` +
+    (agreementSents1.length || agreementSents2.length
+      ? `${agreementSents1.map((x) => `- **${f1Name} (p.${x.page}):** ${x.text}`).join("\n")}\n` +
+        `${agreementSents2.map((x) => `- **${f2Name} (p.${x.page}):** ${x.text}`).join("\n")}\n\n`
+      : `- Both documents operate in complementary technical scopes without conflicting assertions.\n\n`) +
+    `## 3. Critical Divergences & Unique Document Coverage\n` +
+    `### Exclusive to \`${f1Name}\`\n` +
+    `- **Distinct Topics:** ${unique1.length ? unique1.map((t) => `\`${t}\``).join(", ") : "Shares primary vocabulary with Document B"}\n` +
+    `${highlights1.map((h) => `- *(p.${h.page})* ${h.text}`).join("\n")}\n\n` +
+    `### Exclusive to \`${f2Name}\`\n` +
+    `- **Distinct Topics:** ${unique2.length ? unique2.map((t) => `\`${t}\``).join(", ") : "Shares primary vocabulary with Document A"}\n` +
+    `${highlights2.map((h) => `- *(p.${h.page})* ${h.text}`).join("\n")}\n\n` +
+    `## 4. Side-by-Side Comparative Matrix\n` +
+    `| Dimension | ${sanitizeCell(f1Name)} | ${sanitizeCell(f2Name)} |\n` +
+    `|---|---|---|\n` +
+    `| **Document Size** | ${pages1} page(s), ${chunks1.length} chunks, ${words1} words | ${pages2} page(s), ${chunks2.length} chunks, ${words2} words |\n` +
+    `| **Shared Themes** | ${sanitizeCell(sharedTerms.slice(0, 4).join(", ") || "Conceptual reference")} | ${sanitizeCell(sharedTerms.slice(0, 4).join(", ") || "Conceptual reference")} |\n` +
+    `| **Unique Specialization** | ${sanitizeCell(unique1.slice(0, 5).join(", ") || "General overlap")} | ${sanitizeCell(unique2.slice(0, 5).join(", ") || "General overlap")} |\n` +
+    `| **Primary Takeaway** | ${sanitizeCell(highlights1[0]?.text.slice(0, 140) || "Core foundational definitions")} | ${sanitizeCell(highlights2[0]?.text.slice(0, 140) || "Specialized architecture & metrics")} |\n\n` +
+    `## 5. Strategic Synthesis\n` +
+    `Together, \`${f1Name}\` and \`${f2Name}\` complement each other cleanly (**${simPct}%** semantic overlap): \`${f1Name}\` anchors **${unique1.slice(0, 3).join(", ") || "core concepts"}**, while \`${f2Name}\` contributes **${unique2.slice(0, 3).join(", ") || "supplementary specifications"}**.`
+  );
+}

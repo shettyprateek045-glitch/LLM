@@ -5,6 +5,15 @@ import {
   localStreamChat,
 } from "./localFallback";
 
+export function isSlateDirectStaticHost(): boolean {
+  if (typeof window === "undefined") return false;
+  const custom = (localStorage.getItem("neuropilot_api_base") || "").trim();
+  const envBase = (import.meta as any).env?.VITE_API_BASE;
+  return Boolean(
+    window.location.hostname.endsWith(".onslate.in") && !custom && !envBase
+  );
+}
+
 /**
  * NeuroPilot API Client with Dual-Layer SWR Cache & Static-Host Fallback Engine
  */
@@ -138,8 +147,8 @@ export async function apiFetch(
     clearApiCache();
   }
 
-  // Authenticated local sessions skip unnecessary network roundtrips
-  if (!isAuthAttempt && isLocalToken(token)) {
+  // Static .onslate.in host (no Python server) or authenticated local sessions run instantaneously without 404/405 probes
+  if (isSlateDirectStaticHost() || (!isAuthAttempt && isLocalToken(token))) {
     const localData = await handleLocalApi(endpoint, options);
     if (method === "GET" && !options.noCache) {
       writePersistentCache(cacheKey, localData);
@@ -220,7 +229,7 @@ export async function streamChat(
   signal?: AbortSignal
 ) {
   const token = getToken();
-  if (isLocalToken(token)) {
+  if (isSlateDirectStaticHost() || isLocalToken(token)) {
     await localStreamChat(payload, onEvent, signal);
     return;
   }
