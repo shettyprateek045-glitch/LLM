@@ -177,18 +177,23 @@ export async function extractDocumentPages(file: File): Promise<ExtractedPage[]>
   const ext = (file.name.split(".").pop() || "").toLowerCase();
 
   if (ext === "pdf") {
-    const pdfjsLib = await import("pdfjs-dist");
-    pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-      "pdfjs-dist/build/pdf.worker.min.mjs",
-      import.meta.url
-    ).href;
+    const [pdfjsLib, { default: PdfJsWorker }] = await Promise.all([
+      import("pdfjs-dist"),
+      import("pdfjs-dist/build/pdf.worker.min.mjs?worker"),
+    ]);
+    const workerInstance = new PdfJsWorker();
+    const pdfWorker = new pdfjsLib.PDFWorker({ port: workerInstance as any });
 
     const buffer = await file.arrayBuffer();
-    let pdf: any;
+    let pdf: any = null;
     try {
-      const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+      const loadingTask = pdfjsLib.getDocument({
+        data: new Uint8Array(buffer),
+        worker: pdfWorker,
+      });
       pdf = await loadingTask.promise;
     } catch (err: any) {
+      workerInstance.terminate();
       const name = String(err?.name || "");
       const msg = String(err?.message || "");
       if (name === "PasswordException" || /password/i.test(msg)) {
@@ -205,23 +210,31 @@ export async function extractDocumentPages(file: File): Promise<ExtractedPage[]>
     }
 
     if (!pdf?.numPages) {
+      await pdf?.destroy?.().catch(() => {});
+      workerInstance.terminate();
       throw new Error(`Empty PDF: "${file.name}" contains 0 pages.`);
     }
 
     const pages: ExtractedPage[] = [];
-    for (let p = 1; p <= pdf.numPages; p++) {
-      const page = await pdf.getPage(p);
-      const textContent = await page.getTextContent();
-      const raw = textContent.items
-        .map((item: any) => (typeof item?.str === "string" ? item.str : ""))
-        .join(" ");
-      const cleaned = raw
-        .replace(/(\w+)-\s+(\w+)/g, "$1$2")
-        .replace(/\s+/g, " ")
-        .trim();
-      if (cleaned) {
-        pages.push({ page: p, text: cleaned });
+    try {
+      for (let p = 1; p <= pdf.numPages; p++) {
+        const page = await pdf.getPage(p);
+        const textContent = await page.getTextContent();
+        const raw = textContent.items
+          .map((item: any) => (typeof item?.str === "string" ? item.str : ""))
+          .join(" ");
+        const cleaned = raw
+          .replace(/(\w+)-\s+(\w+)/g, "$1$2")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (cleaned) {
+          pages.push({ page: p, text: cleaned });
+        }
       }
+    } finally {
+      await pdf?.destroy?.().catch(() => {});
+      pdfWorker.destroy();
+      workerInstance.terminate();
     }
 
     if (!pages.length) {
